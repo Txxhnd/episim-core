@@ -1,5 +1,7 @@
 use crate::error::SimulationError;
 use crate::result::{Observation, SimulationDiagnostics};
+#[cfg(test)]
+use crate::settings::Stepping;
 use crate::settings::{FixedStep, SimulationSettings};
 use crate::solver::rk4::rk4_step;
 
@@ -31,7 +33,8 @@ pub(crate) struct SimulationOutput<S> {
 pub(crate) fn run_simulation<const N: usize, S, D, C>(
     initial: [f64; N],
     population: f64,
-    settings: SimulationSettings,
+    settings: &SimulationSettings,
+    fixed: FixedStep,
     derivative: D,
     to_state: C,
     compartment_names: &[&'static str],
@@ -52,8 +55,8 @@ where
         step_days: step,
         record_every,
         substeps,
-    } = settings.fixed();
-    let required_steps = required_steps(&settings)?;
+    } = fixed;
+    let required_steps = required_steps(settings, step)?;
     // The initial state, every `record_every`-th step, and the final step.
     let capacity = required_steps
         .div_ceil(record_every)
@@ -80,8 +83,8 @@ where
     for index in 1..=required_steps {
         // The schedules' changes lie on the step grid, so one multiplier and
         // one vaccination rate hold for the whole step and RK4 keeps its order.
-        let multiplier = settings.multiplier_for_step(index - 1);
-        let vaccination_rate = settings.vaccination_rate_for_step(index - 1);
+        let multiplier = settings.multiplier_for_step(step, index - 1);
+        let vaccination_rate = settings.vaccination_rate_for_step(step, index - 1);
         // A step-error estimate's refined run splits every step, including a
         // shortened final one, into equal substeps; each is checked.
         let substep = step.min(duration - time) / substeps as f64;
@@ -124,9 +127,8 @@ where
 
 /// Number of integration steps needed to reach the duration, rejecting
 /// configurations that exceed the step limit or cannot advance the clock.
-fn required_steps(settings: &SimulationSettings) -> Result<usize, SimulationError> {
+fn required_steps(settings: &SimulationSettings, step: f64) -> Result<usize, SimulationError> {
     let duration = settings.duration_days();
-    let step = settings.fixed().step_days;
     // A whole number of steps often divides to just above that number
     // (2.7 / 0.3 is 9.000000000000002). Shaving a few ulps off before rounding
     // up keeps such a run from gaining a final step of rounding-error length.
@@ -150,7 +152,9 @@ fn required_steps(settings: &SimulationSettings) -> Result<usize, SimulationErro
     Ok(steps as usize)
 }
 
-fn reserve_trajectory<S>(capacity: usize) -> Result<Vec<Observation<S>>, SimulationError> {
+pub(crate) fn reserve_trajectory<S>(
+    capacity: usize,
+) -> Result<Vec<Observation<S>>, SimulationError> {
     let mut trajectory = Vec::new();
     trajectory
         .try_reserve_exact(capacity)
@@ -160,7 +164,7 @@ fn reserve_trajectory<S>(capacity: usize) -> Result<Vec<Observation<S>>, Simulat
 
 /// Rejects a non-finite or materially negative compartment and excessive
 /// population drift; counts tolerated negative roundoff without changing it.
-fn check_state(
+pub(crate) fn check_state(
     compartments: &[f64],
     compartment_names: &[&'static str],
     population: f64,
@@ -204,6 +208,14 @@ mod tests {
         SimulationSettings::new(duration_days, step_days).unwrap()
     }
 
+    /// The fixed step of settings made by `SimulationSettings::new`.
+    fn fixed(settings: &SimulationSettings) -> FixedStep {
+        match settings.stepping() {
+            Stepping::Fixed(fixed) => fixed,
+            Stepping::Adaptive(_) => unreachable!("these tests use fixed-step settings"),
+        }
+    }
+
     /// Runs a two-compartment system whose population is the initial sum,
     /// with an accumulator that stays at zero.
     fn run<D>(initial: [f64; 2], settings: SimulationSettings, derivative: D) -> Output
@@ -214,7 +226,8 @@ mod tests {
         run_simulation(
             [initial[0], initial[1], 0.0],
             population,
-            settings,
+            &settings,
+            fixed(&settings),
             |_, _, [a, b, _]| {
                 let [da, db] = derivative([a, b]);
                 [da, db, 0.0]
@@ -253,7 +266,8 @@ mod tests {
         let output = run_simulation(
             [100.0, 0.0, 0.0],
             100.0,
-            settings(10.0, 1.0),
+            &settings(10.0, 1.0),
+            fixed(&settings(10.0, 1.0)),
             |_, _, _| [-1.0, 1.0, 5.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
@@ -339,7 +353,7 @@ mod tests {
                 // The decimal number a user would type, not `multiple * step` in binary.
                 let duration: f64 = format!("{:.2}", multiple as f64 * step).parse().unwrap();
                 assert_eq!(
-                    required_steps(&settings(duration, step)),
+                    required_steps(&settings(duration, step), step),
                     Ok(multiple),
                     "duration {duration}, step {step}"
                 );
@@ -372,7 +386,8 @@ mod tests {
         let mismatched = run_simulation(
             [100.0, 0.0, 0.0],
             200.0,
-            settings(10.0, 1.0),
+            &settings(10.0, 1.0),
+            fixed(&settings(10.0, 1.0)),
             |_, _, _| [-1.0, 1.0, 0.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
@@ -520,7 +535,7 @@ mod tests {
         for (duration, step, steps) in [(10.0, 3.0, 4), (1.0, 2.0, 1)] {
             let settings = settings(duration, step);
             let run = run([100.0, 0.0], settings.clone(), unit_flow).unwrap();
-            let half = run_simulation_with(&settings.halved());
+            let half = run_simulation_with(&settings.refined());
             assert_eq!(times(&half), times(&run), "duration {duration}");
             assert_eq!(run.diagnostics.steps_executed, steps);
             assert_eq!(

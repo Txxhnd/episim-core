@@ -58,8 +58,14 @@ pub(crate) fn stable_step(
 ) -> Result<(), SimulationError> {
     if fastest_rate_per_day * step_days > MAX_RATE_TIMES_STEP {
         return Err(SimulationError::TimeStepTooLarge {
-            max_step_days: MAX_RATE_TIMES_STEP / fastest_rate_per_day,
+            max_step_days: largest_stable_step(fastest_rate_per_day),
         });
     }
     Ok(())
+}
+
+/// Largest step, in days, that [`stable_step`] accepts for
+/// `fastest_rate_per_day`. An adaptive run never takes a longer one.
+pub(crate) fn largest_stable_step(fastest_rate_per_day: f64) -> f64 {
+    MAX_RATE_TIMES_STEP / fastest_rate_per_day
 }

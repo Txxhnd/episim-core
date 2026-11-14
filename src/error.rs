@@ -25,8 +25,12 @@ pub enum SimulationError {
     InvalidTimeStep,
     /// The maximum number of integration steps is zero.
     InvalidMaximumSteps,
-    /// The recording interval is zero.
+    /// The recording interval is zero, not finite and positive, or a step
+    /// count was given to adaptive settings.
     InvalidRecordInterval,
+    /// A tolerance of an adaptive run is not finite and strictly positive,
+    /// or tolerances were set on settings that use a fixed step.
+    InvalidTolerance,
     /// A transmission or vaccination schedule has a day that is not finite and
     /// positive (a vaccination schedule may also start on day 0), days that do
     /// not strictly increase, or a multiplier or rate that is not finite and
@@ -93,6 +97,9 @@ impl fmt::Display for SimulationError {
             Self::InvalidRecordInterval => {
                 f.write_str("recording interval must be greater than zero")
             }
+            Self::InvalidTolerance => f.write_str(
+                "tolerances must be finite and greater than zero, and apply to adaptive settings only",
+            ),
             Self::InvalidSchedule => f.write_str(
                 "schedule days must be finite, positive (or zero for vaccination) and \
                  increasing, and multipliers and rates finite and non-negative",

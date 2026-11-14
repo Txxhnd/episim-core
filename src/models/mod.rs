@@ -2,7 +2,8 @@ use crate::accuracy::{StepErrorEstimate, estimate_step_error};
 use crate::error::SimulationError;
 use crate::metrics::{EpidemicMetrics, basic_reproduction_number, calculate_metrics};
 use crate::result::SimulationResult;
-use crate::settings::SimulationSettings;
+use crate::settings::{SimulationSettings, Stepping};
+use crate::simulation::adaptive::run_adaptive;
 use crate::simulation::driver::run_simulation;
 use crate::validation;
 
@@ -94,11 +95,12 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         return Err(SimulationError::VaccinationWithoutImmunity);
     }
     let population = M::population(&initial_state)?;
-    // A duration shorter than the step is integrated in one shorter step.
-    validation::stable_step(
-        settings.fixed().step_days.min(settings.duration_days()),
-        limiting_rate(model, &settings),
-    )?;
+    let stepping = settings.stepping();
+    let limiting_rate = limiting_rate(model, &settings);
+    if let Stepping::Fixed(fixed) = stepping {
+        // A duration shorter than the step is integrated in one shorter step.
+        validation::stable_step(fixed.step_days.min(settings.duration_days()), limiting_rate)?;
+    }
     // Checked now so that an unusable R0 is reported before any integration.
     basic_reproduction_number(model.beta(), model.gamma())?;
 
@@ -106,21 +108,40 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     let varies_transmission = settings.varies_transmission();
     let final_vaccination_rate = settings.final_vaccination_rate();
     let vaccinates = settings.vaccinates();
-    let output = run_simulation(
-        M::to_array(&initial_state),
-        population,
-        settings,
-        |multiplier, vaccination_rate, values| {
-            model.derivative(
-                model.beta() * multiplier,
-                vaccination_rate,
-                population,
-                values,
-            )
-        },
-        M::from_array,
-        M::COMPARTMENTS,
-    )?;
+    let derivative = |multiplier: f64, vaccination_rate: f64, values: [f64; N]| {
+        model.derivative(
+            model.beta() * multiplier,
+            vaccination_rate,
+            population,
+            values,
+        )
+    };
+    let output = match stepping {
+        Stepping::Fixed(fixed) => run_simulation(
+            M::to_array(&initial_state),
+            population,
+            &settings,
+            fixed,
+            derivative,
+            M::from_array,
+            M::COMPARTMENTS,
+        )?,
+        // No timestep to reject: the solver chooses its steps, none longer
+        // than the fixed-step stability limit allows. The models do not
+        // depend on time, so the stage time is dropped here.
+        Stepping::Adaptive(adaptive) => run_adaptive(
+            M::to_array(&initial_state),
+            population,
+            &settings,
+            adaptive,
+            validation::largest_stable_step(limiting_rate),
+            |_time, multiplier, vaccination_rate, values| {
+                derivative(multiplier, vaccination_rate, values)
+            },
+            M::from_array,
+            M::COMPARTMENTS,
+        )?,
+    };
     let mut metrics = calculate_metrics(
         &output.trajectory,
         population,
@@ -154,7 +175,7 @@ pub(crate) fn estimate<const N: usize, M: Model<N>>(
     initial_state: M::State,
     settings: SimulationSettings,
 ) -> Result<StepErrorEstimate, SimulationError> {
-    let half_step_settings = settings.halved();
+    let half_step_settings = settings.refined();
     let run = simulate(model, initial_state, settings)?;
     let half_step_run = simulate(model, initial_state, half_step_settings)?;
     // The last array entry is the cumulative infection count, 0 in every

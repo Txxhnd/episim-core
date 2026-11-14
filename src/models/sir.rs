@@ -411,7 +411,7 @@ mod tests {
                     .with_record_every(record_every)
                     .unwrap();
                 let run = simulate_sir(parameters, VALID_STATE, settings.clone()).unwrap();
-                let half = simulate_sir(parameters, VALID_STATE, settings.halved()).unwrap();
+                let half = simulate_sir(parameters, VALID_STATE, settings.refined()).unwrap();
                 let times = |result: &SimulationResult<SirState>| -> Vec<f64> {
                     result.trajectory.iter().map(|o| o.time_days).collect()
                 };

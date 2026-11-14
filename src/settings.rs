@@ -3,8 +3,13 @@ use crate::schedule::{TransmissionSchedule, VaccinationSchedule};
 
 const DEFAULT_MAX_STEPS: usize = 1_000_000;
 
-/// Validated simulation duration, fixed timestep, integration step limit,
-/// recording interval, and optional transmission and vaccination schedules.
+/// Validated simulation duration, step limit, optional transmission and
+/// vaccination schedules, and how the run is integrated.
+///
+/// Settings are one of two kinds. [`SimulationSettings::new`] gives the
+/// default, a fixed timestep integrated with classical RK4.
+/// [`SimulationSettings::adaptive`] gives a solver that chooses its own
+/// steps to hold an error tolerance and reports at a recording interval.
 ///
 /// Settings are `Clone` but not `Copy`, because they can hold schedules.
 /// Clone them to reuse them after passing them to a simulation.
@@ -12,7 +17,7 @@ const DEFAULT_MAX_STEPS: usize = 1_000_000;
 pub struct SimulationSettings {
     duration_days: f64,
     max_steps: usize,
-    fixed: FixedStep,
+    stepping: Stepping,
     transmission_schedule: Option<TransmissionSchedule>,
     vaccination_schedule: Option<VaccinationSchedule>,
 }
@@ -28,6 +33,30 @@ pub(crate) struct FixedStep {
     /// the refined run of a step-error estimate.
     pub(crate) substeps: usize,
 }
+
+/// How an adaptive run records and how accurately it integrates.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct AdaptiveStep {
+    /// Days between recorded observations.
+    pub(crate) record_interval_days: f64,
+    /// Tolerance as a fraction of each value.
+    pub(crate) relative_tolerance: f64,
+    /// Tolerance as a fraction of the initial population.
+    pub(crate) absolute_tolerance_fraction: f64,
+}
+
+/// The two ways a run can be integrated.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum Stepping {
+    Fixed(FixedStep),
+    Adaptive(AdaptiveStep),
+}
+
+const DEFAULT_RELATIVE_TOLERANCE: f64 = 1e-6;
+const DEFAULT_ABSOLUTE_TOLERANCE_FRACTION: f64 = 1e-9;
+/// A step-error estimate reruns an adaptive run with both tolerances divided
+/// by this.
+const REFINEMENT: f64 = 32.0;
 
 impl SimulationSettings {
     /// Creates settings with a duration and fixed timestep, both in days.
@@ -50,13 +79,131 @@ impl SimulationSettings {
         Ok(Self {
             duration_days,
             max_steps: DEFAULT_MAX_STEPS,
-            fixed: FixedStep {
+            stepping: Stepping::Fixed(FixedStep {
                 step_days,
                 record_every: 1,
                 substeps: 1,
-            },
+            }),
             transmission_schedule: None,
             vaccination_schedule: None,
+        })
+    }
+
+    /// Creates settings for a run that chooses its own steps, with a
+    /// duration and a recording interval, both in days.
+    ///
+    /// The trajectory holds the state at day zero, every
+    /// `record_interval_days` after it, and the end of the run. Between
+    /// those times the solver, an adaptive Dormand–Prince 5(4) method, takes
+    /// steps as long as its error tolerances allow (see
+    /// [`with_tolerances`](Self::with_tolerances)), but never longer than the
+    /// stability limit a fixed-step run with the same rates would accept.
+    /// Schedule changes may fall on any day: the solver stops exactly at each
+    /// one.
+    ///
+    /// The maximum number of integration steps defaults to 1,000,000. It
+    /// counts accepted and rejected steps together, and it also limits the
+    /// number of recorded observations.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::InvalidDuration`] or
+    /// [`SimulationError::InvalidRecordInterval`] if the corresponding value
+    /// is not finite and strictly positive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use episim_core::{SimulationSettings, SirParameters, SirState, simulate_sir};
+    ///
+    /// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+    /// let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+    /// // 160 days, one observation a day; no timestep to choose.
+    /// let settings = SimulationSettings::adaptive(160.0, 1.0)?;
+    /// assert_eq!(settings.step_days(), None);
+    ///
+    /// let result = simulate_sir(parameters, initial_state, settings)?;
+    /// assert_eq!(result.trajectory.len(), 161);
+    /// assert_eq!(result.trajectory[1].time_days, 1.0);
+    /// # Ok::<(), episim_core::SimulationError>(())
+    /// ```
+    pub fn adaptive(
+        duration_days: f64,
+        record_interval_days: f64,
+    ) -> Result<Self, SimulationError> {
+        if !(duration_days.is_finite() && duration_days > 0.0) {
+            return Err(SimulationError::InvalidDuration);
+        }
+        if !(record_interval_days.is_finite() && record_interval_days > 0.0) {
+            return Err(SimulationError::InvalidRecordInterval);
+        }
+        Ok(Self {
+            duration_days,
+            max_steps: DEFAULT_MAX_STEPS,
+            stepping: Stepping::Adaptive(AdaptiveStep {
+                record_interval_days,
+                relative_tolerance: DEFAULT_RELATIVE_TOLERANCE,
+                absolute_tolerance_fraction: DEFAULT_ABSOLUTE_TOLERANCE_FRACTION,
+            }),
+            transmission_schedule: None,
+            vaccination_schedule: None,
+        })
+    }
+
+    /// Sets the error tolerances of an adaptive run. The defaults are `1e-6`
+    /// and `1e-9`.
+    ///
+    /// `relative_tolerance` is a fraction of each value.
+    /// `absolute_tolerance_fraction` is a fraction of the initial population
+    /// `N`, so the absolute tolerance is `absolute_tolerance_fraction * N`
+    /// people: the default `1e-9` is one millionth of a person in a
+    /// population of 1,000. The solver holds its estimate of each step's
+    /// error below `absolute + relative * |value|`.
+    ///
+    /// The error of the whole run is usually larger than the tolerances: for
+    /// the reference SIR outbreak it is about 0.5 thousandths of a person at
+    /// the defaults. Use the `estimate_*_step_error` functions to measure it.
+    /// Tolerances looser than the defaults have not been validated.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::InvalidTolerance`] unless both tolerances
+    /// are finite and strictly positive, and the settings are adaptive.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use episim_core::{SimulationError, SimulationSettings};
+    ///
+    /// let settings = SimulationSettings::adaptive(160.0, 1.0)?.with_tolerances(1e-8, 1e-11)?;
+    /// assert_eq!(settings.relative_tolerance(), Some(1e-8));
+    ///
+    /// // Fixed-step settings have no tolerances.
+    /// assert_eq!(
+    ///     SimulationSettings::new(160.0, 0.25)?.with_tolerances(1e-8, 1e-11),
+    ///     Err(SimulationError::InvalidTolerance)
+    /// );
+    /// # Ok::<(), SimulationError>(())
+    /// ```
+    pub fn with_tolerances(
+        self,
+        relative_tolerance: f64,
+        absolute_tolerance_fraction: f64,
+    ) -> Result<Self, SimulationError> {
+        let valid = |tolerance: f64| tolerance.is_finite() && tolerance > 0.0;
+        let Stepping::Adaptive(adaptive) = self.stepping else {
+            return Err(SimulationError::InvalidTolerance);
+        };
+        if !(valid(relative_tolerance) && valid(absolute_tolerance_fraction)) {
+            return Err(SimulationError::InvalidTolerance);
+        }
+        Ok(Self {
+            stepping: Stepping::Adaptive(AdaptiveStep {
+                relative_tolerance,
+                absolute_tolerance_fraction,
+                ..adaptive
+            }),
+            ..self
         })
     }
 
@@ -81,16 +228,21 @@ impl SimulationSettings {
     ///
     /// # Errors
     ///
-    /// Returns [`SimulationError::InvalidRecordInterval`] if `steps` is zero.
+    /// Returns [`SimulationError::InvalidRecordInterval`] if `steps` is zero,
+    /// or if the settings are adaptive: those record at an interval in days,
+    /// given to [`SimulationSettings::adaptive`].
     pub fn with_record_every(self, steps: usize) -> Result<Self, SimulationError> {
+        let Stepping::Fixed(fixed) = self.stepping else {
+            return Err(SimulationError::InvalidRecordInterval);
+        };
         if steps == 0 {
             return Err(SimulationError::InvalidRecordInterval);
         }
         Ok(Self {
-            fixed: FixedStep {
+            stepping: Stepping::Fixed(FixedStep {
                 record_every: steps,
-                ..self.fixed
-            },
+                ..fixed
+            }),
             ..self
         })
     }
@@ -129,7 +281,7 @@ impl SimulationSettings {
         self,
         schedule: TransmissionSchedule,
     ) -> Result<Self, SimulationError> {
-        check_on_step_grid(schedule.changes(), self.fixed.step_days)?;
+        self.check_on_step_grid(schedule.changes())?;
         Ok(Self {
             transmission_schedule: Some(schedule),
             ..self
@@ -172,7 +324,7 @@ impl SimulationSettings {
         self,
         schedule: VaccinationSchedule,
     ) -> Result<Self, SimulationError> {
-        check_on_step_grid(schedule.changes(), self.fixed.step_days)?;
+        self.check_on_step_grid(schedule.changes())?;
         Ok(Self {
             vaccination_schedule: Some(schedule),
             ..self
@@ -209,18 +361,46 @@ impl SimulationSettings {
     /// Multiplier for the step that starts at `start_index` steps. Changes
     /// are matched by step index, not by comparing times, so rounding in
     /// `index * step` cannot move a step into the wrong segment.
-    pub(crate) fn multiplier_for_step(&self, start_index: usize) -> f64 {
+    pub(crate) fn multiplier_for_step(&self, step_days: f64, start_index: usize) -> f64 {
         self.transmission_schedule.as_ref().map_or(1.0, |schedule| {
-            value_for_step(schedule.changes(), self.fixed.step_days, start_index, 1.0)
+            value_for_step(schedule.changes(), step_days, start_index, 1.0)
         })
     }
 
     /// Vaccination rate for the step that starts at `start_index` steps,
     /// matched by step index as in [`multiplier_for_step`](Self::multiplier_for_step).
-    pub(crate) fn vaccination_rate_for_step(&self, start_index: usize) -> f64 {
+    pub(crate) fn vaccination_rate_for_step(&self, step_days: f64, start_index: usize) -> f64 {
         self.vaccination_schedule.as_ref().map_or(0.0, |schedule| {
-            value_for_step(schedule.changes(), self.fixed.step_days, start_index, 0.0)
+            value_for_step(schedule.changes(), step_days, start_index, 0.0)
         })
+    }
+
+    /// Transmission multiplier in force on `day`; 1 without a schedule.
+    pub(crate) fn multiplier_at(&self, day: f64) -> f64 {
+        self.transmission_schedule
+            .as_ref()
+            .map_or(1.0, |schedule| schedule.multiplier_at(day))
+    }
+
+    /// Vaccination rate in force on `day`; 0 without a schedule.
+    pub(crate) fn vaccination_rate_at(&self, day: f64) -> f64 {
+        self.vaccination_schedule
+            .as_ref()
+            .map_or(0.0, |schedule| schedule.rate_at(day))
+    }
+
+    /// The days strictly inside the run on which either schedule changes, in
+    /// order and without repeats: where an adaptive run must stop.
+    pub(crate) fn change_days_in_run(&self) -> Vec<f64> {
+        let mut days: Vec<f64> = self
+            .changes_in_run()
+            .chain(self.vaccination_changes_in_run())
+            .map(|&(day, _)| day)
+            .filter(|&day| day > 0.0)
+            .collect();
+        days.sort_by(f64::total_cmp);
+        days.dedup();
+        days
     }
 
     /// Largest vaccination rate in force at any time during the run, at least 0.
@@ -267,27 +447,47 @@ impl SimulationSettings {
             .any(|&(_, multiplier)| multiplier != 1.0)
     }
 
-    /// The same run with every step actually taken split into two equal
-    /// halves, recording the same times.
+    /// The same run integrated more finely, recording the same times, for a
+    /// step-error estimate.
     ///
-    /// The steps are split rather than the nominal step halved, so a final
-    /// step shortened to the duration, or a single step shorter than the
-    /// nominal one, is refined too. The step grid is unchanged, so the step
-    /// limit, the recording interval and the schedule apply as before, to
-    /// twice as many integration steps.
-    pub(crate) fn halved(&self) -> Self {
+    /// A fixed-step run has every step actually taken split into two equal
+    /// halves. The steps are split rather than the nominal step halved, so a
+    /// final step shortened to the duration, or a single step shorter than
+    /// the nominal one, is refined too. The step grid is unchanged, so the
+    /// step limit, the recording interval and the schedule apply as before,
+    /// to twice as many integration steps.
+    ///
+    /// An adaptive run has both tolerances divided by 32.
+    pub(crate) fn refined(&self) -> Self {
+        let stepping = match self.stepping {
+            Stepping::Fixed(fixed) => Stepping::Fixed(FixedStep {
+                substeps: fixed.substeps.saturating_mul(2),
+                ..fixed
+            }),
+            Stepping::Adaptive(adaptive) => Stepping::Adaptive(AdaptiveStep {
+                relative_tolerance: adaptive.relative_tolerance / REFINEMENT,
+                absolute_tolerance_fraction: adaptive.absolute_tolerance_fraction / REFINEMENT,
+                ..adaptive
+            }),
+        };
         Self {
-            fixed: FixedStep {
-                substeps: self.fixed.substeps.saturating_mul(2),
-                ..self.fixed
-            },
+            stepping,
             ..self.clone()
         }
     }
 
-    /// The fixed step, recording interval and substeps of the run.
-    pub(crate) fn fixed(&self) -> FixedStep {
-        self.fixed
+    /// How the run is integrated.
+    pub(crate) fn stepping(&self) -> Stepping {
+        self.stepping
+    }
+
+    /// Rejects the first change of a fixed-step run whose day is not a whole
+    /// number of steps. An adaptive run stops at any day.
+    fn check_on_step_grid(&self, changes: &[(f64, f64)]) -> Result<(), SimulationError> {
+        match self.stepping {
+            Stepping::Fixed(fixed) => check_on_step_grid(changes, fixed.step_days),
+            Stepping::Adaptive(_) => Ok(()),
+        }
     }
 
     /// Total simulation duration in days.
@@ -295,10 +495,13 @@ impl SimulationSettings {
         self.duration_days
     }
 
-    /// Fixed integration timestep in days. `None` for settings that do not
-    /// use a fixed step.
+    /// Fixed integration timestep in days. `None` for adaptive settings,
+    /// which have no fixed step.
     pub fn step_days(&self) -> Option<f64> {
-        Some(self.fixed.step_days)
+        match self.stepping {
+            Stepping::Fixed(fixed) => Some(fixed.step_days),
+            Stepping::Adaptive(_) => None,
+        }
     }
 
     /// Maximum number of integration steps a simulation may execute.
@@ -307,9 +510,41 @@ impl SimulationSettings {
     }
 
     /// Number of integration steps between recorded observations. `None` for
-    /// settings that do not use a fixed step.
+    /// adaptive settings, which record at
+    /// [`record_interval_days`](Self::record_interval_days).
     pub fn record_every(&self) -> Option<usize> {
-        Some(self.fixed.record_every)
+        match self.stepping {
+            Stepping::Fixed(fixed) => Some(fixed.record_every),
+            Stepping::Adaptive(_) => None,
+        }
+    }
+
+    /// Days between recorded observations of an adaptive run. `None` for
+    /// fixed-step settings.
+    pub fn record_interval_days(&self) -> Option<f64> {
+        self.adaptive_step()
+            .map(|adaptive| adaptive.record_interval_days)
+    }
+
+    /// Relative error tolerance of an adaptive run, a fraction of each
+    /// value. `None` for fixed-step settings.
+    pub fn relative_tolerance(&self) -> Option<f64> {
+        self.adaptive_step()
+            .map(|adaptive| adaptive.relative_tolerance)
+    }
+
+    /// Absolute error tolerance of an adaptive run, as a fraction of the
+    /// initial population. `None` for fixed-step settings.
+    pub fn absolute_tolerance_fraction(&self) -> Option<f64> {
+        self.adaptive_step()
+            .map(|adaptive| adaptive.absolute_tolerance_fraction)
+    }
+
+    fn adaptive_step(&self) -> Option<AdaptiveStep> {
+        match self.stepping {
+            Stepping::Fixed(_) => None,
+            Stepping::Adaptive(adaptive) => Some(adaptive),
+        }
     }
 }
 
