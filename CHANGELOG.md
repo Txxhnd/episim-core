@@ -18,8 +18,9 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
-- Under vaccination the stability limit adds the largest vaccination rate
-  in force to the model's fastest rate, `final_size_fraction` is `None`, and
+- Under vaccination the stability limit adds 1.25 times the largest
+  vaccination rate in force to the model's fastest rate, `final_size_fraction`
+  is `None`, and
   the SIRS and SEIRS `endemic_prevalence` accounts for the vaccination rate
   in force at the end of the run. Runs without vaccination are unchanged.
 - The messages of `InvalidSchedule` and `ScheduleChangeOffStepGrid` no

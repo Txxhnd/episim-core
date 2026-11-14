@@ -182,6 +182,25 @@ compartment, so it is neither sign-checked nor summed into `N(t)`.
   29,479 SIRS and 7,012 SEIRS runs, none flagged. With only the `beta` in
   force at day 0, the design study (`design/016-time-varying-transmission.md`)
   flagged 97 SIR and 57 SEIR runs.
+- **With a vaccination schedule**, the limit adds 1.25 times the largest
+  vaccination rate `nu` in force during the run to the model's fastest rate.
+  Vaccination drains susceptibles at `nu` per day whatever the number of
+  infected, so near the limit one step can move most of the population, and
+  RK4's decay factor at `z = 2` is 1/3 where the exact one is
+  `e^-2 = 0.135`. Counting `nu` once, the ignored test
+  `stability_evidence_with_vaccination` flagged one SIRS run: the rates
+  summed to 1.98 per day, vaccination at 1.52 per day started on the last day
+  of the run, and the final susceptibles were 0.1025 N away from a fine run.
+  With `1.25 * nu`, a pure vaccination step is at most `z = 1.6`, where RK4's
+  one-step error is 0.07 of the compartment; it reaches 0.1 at about
+  `z = 1.73`. The test draws a two-change schedule (rates in `[0, 2)` per day,
+  changes on whole days, the first possibly on day 0) on top of the same
+  configurations, for every model but SIS, which rejects vaccination. SEIRS,
+  whose limit sums four rates, takes 2,000,000 draws of its own. With
+  `1.25 * nu` it accepts 51,022 SIR, 17,942 SEIR, 5,889 SIRS and 8,864 SEIRS
+  runs, none flagged. With `nu` it flagged the one SIRS run; with `1.5 * nu`
+  it flags none but accepts only 4,865 SIRS runs. Runs without vaccination
+  keep the limits and counts above.
 - **Inaccuracy is not detected.** The limit is a stability guard, not an
   accuracy target. At the limit a run still has large errors: with
   `gamma * step = 2` the infected compartment falls to 33% per step where
@@ -193,7 +212,7 @@ compartment, so it is neither sign-checked nor summed into `N(t)`.
 A practical check is to rerun with half the step and compare.
 `estimate_sir_step_error` and `estimate_seir_step_error` do exactly that.
 
-## Transmission schedules
+## Transmission and vaccination schedules
 
 A `TransmissionSchedule` changes `beta` on given days. The driver gives the
 derivative one multiplier per step, the one in force at the start of the
@@ -215,6 +234,12 @@ the largest error against a fine run:
 Reading `beta` at each RK4 stage's own time instead is about 1,000 times
 worse on the grid. The last stage of the step before a change would already
 see the new value.
+
+A `VaccinationSchedule` follows the same rules: the driver gives the
+derivative the vaccination rate in force at the start of each step, found by
+step index, and `with_vaccination_schedule` rejects a change day off the step
+grid with `ScheduleChangeOffStepGrid { day }`. Day 0 is always on the grid,
+so vaccination can start with the run.
 
 ## Estimating the step error
 
