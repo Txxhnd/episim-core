@@ -18,6 +18,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ### Changed
 
+- **Breaking:** `SimulationSettings::step_days()` and `record_every()`
+  return `Option<f64>` and `Option<usize>`. They are `Some` for fixed-step
+  settings.
+- **Breaking:** `SimulationDiagnostics` has a new field, `rejected_steps`,
+  always 0 for fixed-step runs. Code that builds the struct must set it.
+  `steps_executed` counts accepted steps, as before.
 - Under vaccination the stability limit adds 1.25 times the largest
   vaccination rate in force to the model's fastest rate, `final_size_fraction`
   is `None`, and

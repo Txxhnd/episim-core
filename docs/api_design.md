@@ -19,7 +19,7 @@ private.
 | `SimulationSettings` | struct | Duration, timestep, step limit, recording interval, and optional transmission and vaccination schedules. `Clone`, not `Copy`. |
 | `TransmissionSchedule` | struct | Piecewise-constant multiplier on the transmission rate, attached with `SimulationSettings::with_transmission_schedule`; `multiplier_at(day)` gives the multiplier in force. |
 | `VaccinationSchedule` | struct | Piecewise-constant vaccination rate per day, the fraction of susceptibles moved to the recovered compartment, attached with `SimulationSettings::with_vaccination_schedule`; `rate_at(day)` gives the rate in force. Not for SIS. |
-| `SimulationResult<S>` | struct | Trajectory, metrics, and diagnostics. |
+| `SimulationResult<S>` | struct | Trajectory, metrics, and diagnostics. The diagnostics count accepted steps in `steps_executed` and steps rejected by error control in `rejected_steps`, which is always 0 for a fixed-step run. |
 | `Observation<S>` | struct | A time in days, the cumulative infections since day zero, and the state at that time. |
 | `EpidemicMetrics` | struct | Model-derived summary metrics. |
 | `SirParameters::effective_reproduction_number`, `SeirParameters::effective_reproduction_number`, `SisParameters::effective_reproduction_number`, `SirsParameters::effective_reproduction_number`, `SeirsParameters::effective_reproduction_number` | method | Model-derived effective reproduction number `R0 * S / N` in a given state. |
@@ -56,6 +56,8 @@ pub fn simulate_seir(
   are not finite and positive, and sets the step limit to 1,000,000.
   `with_max_steps` changes the limit and rejects zero.
   `with_record_every` records only every N-th step and rejects zero.
+  The getters `step_days()` and `record_every()` return an `Option`, which
+  is `Some` for these fixed-step settings.
 - **No panics on bad input.** The simulation functions and the settings
   constructors return `Result`.
 - **No hidden state.** There are no globals and no randomness; the same
