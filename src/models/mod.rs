@@ -82,12 +82,15 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     // A duration shorter than the step is integrated in one shorter step.
     // Each step lies in one segment of each schedule, so the limit must hold
     // for the largest transmission rate in force during the run. Susceptibles
-    // also leave at up to the largest vaccination rate, which adds to the
-    // fastest rate.
+    // also leave at the vaccination rate, which adds to the fastest rate
+    // 1.25 times: vaccination can move most of the population in one step,
+    // and with the rate counted once, steps near the limit were accepted that
+    // left a fifth of the susceptibles wrong (RK4 keeps 1/3 where the exact
+    // decay keeps e^-2). Measured; see `tests/stability_evidence_tests.rs`.
     validation::stable_step(
         settings.step_days().min(settings.duration_days()),
         model.fastest_rate(model.beta() * settings.largest_multiplier())
-            + settings.largest_vaccination_rate(),
+            + 1.25 * settings.largest_vaccination_rate(),
     )?;
     // Checked now so that an unusable R0 is reported before any integration.
     basic_reproduction_number(model.beta(), model.gamma())?;

@@ -131,8 +131,9 @@ impl SimulationSettings {
     /// As for [`with_transmission_schedule`](Self::with_transmission_schedule),
     /// every change must fall on the step grid; day 0 always does. Changes on
     /// or after the end of the run have no effect. The stability limit adds
-    /// the largest vaccination rate in force during the run to the model's
-    /// fastest rate, since susceptibles now also leave at that rate.
+    /// 1.25 times the largest vaccination rate in force during the run to the
+    /// model's fastest rate, since susceptibles now also leave at that rate,
+    /// and vaccination can move most of the population in a single step.
     ///
     /// SIS has no immune compartment: running it with a schedule that
     /// vaccinates during the run returns
