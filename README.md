@@ -25,11 +25,17 @@ calibrated against, or an estimate of, any real-world outbreak.
 
 ## Quick start
 
-The crate is not published on crates.io yet, so depend on a release tag:
+Add the crate with Cargo:
+
+```sh
+cargo add episim-core
+```
+
+or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-episim-core = { git = "https://github.com/Txxhnd/episim-core", tag = "v0.2.1" }
+episim-core = "0.2"
 ```
 
 ```rust
@@ -238,15 +244,15 @@ steps unless you raise the limit with `SimulationSettings::with_max_steps`.
 
 ## Documentation
 
-- [Mathematical models](docs/mathematical_models.md): equations, units,
+- [Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md): equations, units,
   assumptions, and metric definitions.
-- [Numerical methods](docs/numerical_methods.md): the RK4 scheme, time
+- [Numerical methods](https://github.com/Txxhnd/episim-core/blob/master/docs/numerical_methods.md): the RK4 scheme, time
   handling, and the checks applied to every step.
-- [Architecture](docs/architecture.md): module layout, data flow, and the
+- [Architecture](https://github.com/Txxhnd/episim-core/blob/master/docs/architecture.md): module layout, data flow, and the
   performance baseline.
-- [API design](docs/api_design.md): public types, conventions, and errors.
-- [Changelog](CHANGELOG.md): what changed in each release.
-- [Design studies](design/): the measurements and decisions behind the
+- [API design](https://github.com/Txxhnd/episim-core/blob/master/docs/api_design.md): public types, conventions, and errors.
+- [Changelog](https://github.com/Txxhnd/episim-core/blob/master/CHANGELOG.md): what changed in each release.
+- [Design studies](https://github.com/Txxhnd/episim-core/tree/master/design): the measurements and decisions behind the
   waning-immunity models and transmission schedules, and a competitive
   review.
 
@@ -274,4 +280,4 @@ cargo test --release --test stability_evidence_tests -- --ignored --nocapture
 
 ## License
 
-Licensed under the [MIT License](LICENSE).
+Licensed under the [MIT License](https://github.com/Txxhnd/episim-core/blob/master/LICENSE).
