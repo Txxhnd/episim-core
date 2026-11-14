@@ -101,7 +101,9 @@ impl SirState {
     }
 }
 
-/// Simulates the deterministic SIR model with a fixed-step classical RK4 integrator.
+/// Simulates the deterministic SIR model: with a fixed-step classical RK4
+/// integrator, or, for [`SimulationSettings::adaptive`] settings, with a
+/// solver that chooses its own steps.
 ///
 /// The model assumes a closed, homogeneously mixing population with constant
 /// parameters and permanent immunity. Transmission is frequency-dependent,
@@ -114,12 +116,13 @@ impl SirState {
 /// ```
 ///
 /// The returned trajectory starts at day zero, holds one observation per
-/// integration step, and ends exactly at the requested duration.
+/// integration step (per recording interval for adaptive settings), and ends
+/// exactly at the requested duration.
 ///
 /// # Errors
 ///
 /// Returns a [`SimulationError`] if a parameter or the initial state is
-/// invalid, if the timestep is too large for stable integration with these
+/// invalid, if a fixed timestep is too large for stable integration with these
 /// rates, if the settings require more steps than their limit or a
 /// timestep too small to advance the clock, if the integration produces a
 /// non-finite value, a materially negative compartment, or excessive
@@ -161,6 +164,10 @@ pub fn simulate_sir(
 /// to fall sixteenfold when the step is halved. In the reference scenarios
 /// it was within 4% of the true error for every step the stability limit
 /// accepts.
+///
+/// With [`SimulationSettings::adaptive`] settings the second run has both
+/// tolerances divided by 32 instead, and the largest difference between the
+/// two runs is reported as it is. Each of the two runs has its own step limit.
 ///
 /// # Errors
 ///

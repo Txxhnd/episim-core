@@ -62,7 +62,9 @@ impl SirsParameters {
     }
 }
 
-/// Simulates the deterministic SIRS model with a fixed-step classical RK4 integrator.
+/// Simulates the deterministic SIRS model: with a fixed-step classical RK4
+/// integrator, or, for [`SimulationSettings::adaptive`] settings, with a
+/// solver that chooses its own steps.
 ///
 /// The model is SIR with waning immunity: recovered individuals become
 /// susceptible again at rate `omega`. It assumes a closed, homogeneously
@@ -84,7 +86,7 @@ impl SirsParameters {
 /// # Errors
 ///
 /// Returns a [`SimulationError`] if a parameter or the initial state is
-/// invalid, if the timestep is too large for stable integration with these
+/// invalid, if a fixed timestep is too large for stable integration with these
 /// rates, if the settings require more steps than their limit or a
 /// timestep too small to advance the clock, if the integration produces a
 /// non-finite value, a materially negative compartment, or excessive
@@ -124,6 +126,10 @@ pub fn simulate_sirs(
 /// every recorded time. This costs about three times as much as one run. The
 /// refined run takes twice as many steps; the step limit counts the steps of
 /// the original run.
+///
+/// With [`SimulationSettings::adaptive`] settings the second run has both
+/// tolerances divided by 32 instead, and the largest difference between the
+/// two runs is reported as it is. Each of the two runs has its own step limit.
 ///
 /// # Errors
 ///

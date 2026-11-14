@@ -29,7 +29,8 @@ pub struct SimulationDiagnostics {
     /// Largest absolute population drift divided by the initial population.
     pub maximum_relative_population_drift: f64,
     /// Number of compartment values, over all accepted steps whether recorded
-    /// or not, that were negative but within the roundoff tolerance
+    /// or not and all observations interpolated between steps, that were
+    /// negative but within the roundoff tolerance
     /// `64 * f64::EPSILON * max(N0, 1)`. Such values are reported unchanged
     /// in the trajectory, never clipped to zero.
     pub tolerated_negative_value_count: usize,
@@ -41,6 +42,7 @@ pub struct SimulationResult<S> {
     /// The initial observation at day zero followed by one observation per
     /// recorded integration step: every step by default, or every N-th step
     /// with [`SimulationSettings::with_record_every`](crate::SimulationSettings::with_record_every).
+    /// For adaptive settings, one observation per recording interval instead.
     /// The last one is always the final state, at the requested duration.
     pub trajectory: Vec<Observation<S>>,
     /// Epidemiological metrics derived from the trajectory.

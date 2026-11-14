@@ -1,7 +1,9 @@
 //! A lightweight epidemiological simulation engine.
 //!
 //! The crate integrates deterministic compartmental models with a fixed-step
-//! classical fourth-order Runge-Kutta solver:
+//! classical fourth-order Runge-Kutta solver or, for
+//! [`SimulationSettings::adaptive`] settings, with an adaptive Dormand–Prince
+//! 5(4) solver that chooses its own steps:
 //!
 //! - [`simulate_sir`]: susceptible, infected, recovered.
 //! - [`simulate_seir`]: susceptible, exposed, infected, recovered.
@@ -15,8 +17,9 @@
 //! [`SimulationResult`] holding the full trajectory, [`EpidemicMetrics`], and
 //! [`SimulationDiagnostics`], or a [`SimulationError`].
 //!
-//! A fixed-step solver does not report how accurate a run is. To estimate
-//! the error the timestep introduces, use [`estimate_sir_step_error`],
+//! A fixed-step solver does not report how accurate a run is, and an adaptive
+//! one controls an estimate of each step's error, not the error of the run.
+//! To estimate the error the integration introduces, use [`estimate_sir_step_error`],
 //! [`estimate_seir_step_error`], [`estimate_sis_step_error`],
 //! [`estimate_sirs_step_error`] or [`estimate_seirs_step_error`].
 //!

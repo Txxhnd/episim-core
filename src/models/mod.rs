@@ -1,4 +1,4 @@
-use crate::accuracy::{StepErrorEstimate, estimate_step_error};
+use crate::accuracy::{RICHARDSON_FACTOR, StepErrorEstimate, estimate_step_error};
 use crate::error::SimulationError;
 use crate::metrics::{EpidemicMetrics, basic_reproduction_number, calculate_metrics};
 use crate::result::SimulationResult;
@@ -168,22 +168,29 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     })
 }
 
-/// Runs [`simulate`] at the configured step and at half of it, and compares
-/// the two trajectories.
+/// Runs [`simulate`] as configured and refined (a fixed step halved, or
+/// adaptive tolerances divided by 32), and compares the two trajectories.
 pub(crate) fn estimate<const N: usize, M: Model<N>>(
     model: &M,
     initial_state: M::State,
     settings: SimulationSettings,
 ) -> Result<StepErrorEstimate, SimulationError> {
-    let half_step_settings = settings.refined();
+    let refined_settings = settings.refined();
+    let correction = match settings.stepping() {
+        Stepping::Fixed(_) => RICHARDSON_FACTOR,
+        // Tolerances 32 times tighter leave about 3% of the error, so the
+        // difference between the runs is reported as it is.
+        Stepping::Adaptive(_) => 1.0,
+    };
     let run = simulate(model, initial_state, settings)?;
-    let half_step_run = simulate(model, initial_state, half_step_settings)?;
+    let refined_run = simulate(model, initial_state, refined_settings)?;
     // The last array entry is the cumulative infection count, 0 in every
     // converted state; the comparison reads the recorded count separately.
     Ok(estimate_step_error(
         &run.trajectory,
-        &half_step_run.trajectory,
+        &refined_run.trajectory,
         M::population(&initial_state)?,
         M::to_array,
+        correction,
     ))
 }
