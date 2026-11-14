@@ -268,6 +268,7 @@ impl Model<5> for SeirParameters {
     fn derivative(
         &self,
         beta_per_day: f64,
+        vaccination_rate: f64,
         population: f64,
         [susceptible, exposed, infected, _, _]: [f64; 5],
     ) -> [f64; 5] {
@@ -275,11 +276,14 @@ impl Model<5> for SeirParameters {
         let infection_flow = beta_per_day * (susceptible / population) * infected;
         let progression_flow = self.sigma_per_day * exposed;
         let recovery_flow = self.gamma_per_day * infected;
+        // Vaccination moves susceptibles straight to the recovered compartment;
+        // it is not an infection, so the cumulative count ignores it.
+        let vaccination_flow = vaccination_rate * susceptible;
         [
-            -infection_flow,
+            -infection_flow - vaccination_flow,
             infection_flow - progression_flow,
             progression_flow - recovery_flow,
-            recovery_flow,
+            recovery_flow + vaccination_flow,
             infection_flow,
         ]
     }
@@ -294,6 +298,7 @@ impl Model<5> for SeirParameters {
         initial: &SeirState,
         population: f64,
         _final_multiplier: f64,
+        _final_vaccination_rate: f64,
     ) {
         let r0 = metrics.basic_reproduction_number;
         metrics.herd_immunity_threshold = Some(herd_immunity_threshold(r0));

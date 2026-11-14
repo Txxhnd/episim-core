@@ -4,6 +4,27 @@ All notable changes to this project are recorded in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- `VaccinationSchedule`, a piecewise-constant vaccination rate that moves a
+  fraction of the susceptibles per day to the recovered compartment,
+  attached with `SimulationSettings::with_vaccination_schedule`, for SIR,
+  SEIR, SIRS and SEIRS. Works with transmission schedules and with the
+  step-error estimates. `rate_at(day)` gives the rate in force.
+- `SimulationError::VaccinationWithoutImmunity`, returned when SIS is run
+  with a schedule that vaccinates.
+
+### Changed
+
+- Under vaccination the stability limit adds the largest vaccination rate
+  in force to the model's fastest rate, `final_size_fraction` is `None`, and
+  the SIRS and SEIRS `endemic_prevalence` accounts for the vaccination rate
+  in force at the end of the run. Runs without vaccination are unchanged.
+- The messages of `InvalidSchedule` and `ScheduleChangeOffStepGrid` no
+  longer say "transmission", since they also cover vaccination schedules.
+
 ## [0.2.2] - 2026-11-14
 
 The first release on crates.io. No change to the library; compatible with

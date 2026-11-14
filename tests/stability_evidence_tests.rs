@@ -35,6 +35,10 @@
 //! A second ignored test, `stability_evidence_with_schedules`, repeats the
 //! measurement for runs with a transmission schedule; see its comment.
 //!
+//! A third ignored test, `stability_evidence_with_vaccination`, does the same
+//! for runs with a vaccination schedule, for every model but SIS, which
+//! rejects vaccination; see its comment.
+//!
 //! A smaller sample is not kept in the normal suite: with 500 configurations
 //! it could not detect either a loosened limit or a missing coupled SEIR rate,
 //! while this one detects both.
@@ -42,7 +46,7 @@
 use episim_core::{
     Observation, SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationSettings,
     SirParameters, SirState, SirsParameters, SisParameters, SisState, TransmissionSchedule,
-    simulate_seir, simulate_seirs, simulate_sir, simulate_sirs, simulate_sis,
+    VaccinationSchedule, simulate_seir, simulate_seirs, simulate_sir, simulate_sirs, simulate_sis,
 };
 
 const POPULATION: f64 = 1000.0;
@@ -387,21 +391,19 @@ fn full_stability_evidence() {
 
 /// Whether a scheduled run goes wrong: over some step, an entry moves against
 /// the exact flow from the same state, or a final entry misses the fine run
-/// by more than 0.1 N. Every step lies in one segment of the schedule, so the
-/// exact flow over it is a constant-parameter run at that step's multiplier,
-/// `local(state, multiplier, step)`, with 64 substeps.
+/// by more than 0.1 N. Every step lies in one segment of each schedule, so the
+/// exact flow over it is a constant-parameter run with the values in force at
+/// the step's start, `local(state, start day, step)`, with 64 substeps.
 fn scheduled_run_flagged<S: Copy, const K: usize>(
     run: &[Observation<S>],
     fine_last: &Observation<S>,
-    schedule: &TransmissionSchedule,
     entries: fn(&Observation<S>) -> [f64; K],
     local: impl Fn(S, f64, f64) -> Result<Vec<Observation<S>>, SimulationError>,
 ) -> bool {
     let wrong_direction = run.windows(2).any(|pair| {
         let step = pair[1].time_days - pair[0].time_days;
-        let multiplier = schedule.multiplier_at(pair[0].time_days);
         // A start with a tolerated negative value is not a valid state.
-        let Ok(exact) = local(pair[0].state, multiplier, step) else {
+        let Ok(exact) = local(pair[0].state, pair[0].time_days, step) else {
             return false;
         };
         let exact: Vec<_> = exact.iter().map(entries).collect();
@@ -442,9 +444,9 @@ macro_rules! scheduled_row {
             $simulate($scaled(1.0), $initial, with(1.0 / 64.0)),
         ) {
             $evidence.accepted[$index] += 1;
-            let local = |state, multiplier: f64, step: f64| {
+            let local = |state, start: f64, step: f64| {
                 $simulate(
-                    $scaled(multiplier),
+                    $scaled($schedule.multiplier_at(start)),
                     state,
                     SimulationSettings::new(step, step / 64.0).unwrap(),
                 )
@@ -453,7 +455,6 @@ macro_rules! scheduled_row {
             if scheduled_run_flagged(
                 &run.trajectory,
                 reference.trajectory.last().unwrap(),
-                &$schedule,
                 $entries,
                 local,
             ) {
@@ -619,6 +620,192 @@ fn stability_evidence_with_schedules() {
         "with schedules: accepted SIR runs: {sir}, accepted SEIR runs: {seir}, \
          accepted SIS runs: {sis}, accepted SIRS runs: {sirs}, \
          accepted SEIRS runs: {seirs}, flagged: {}",
+        evidence.flagged.len()
+    );
+    // Enough accepted runs per model that a pass means something.
+    assert!(
+        evidence.accepted.iter().all(|&count| count >= 5_000),
+        "{evidence:?}"
+    );
+    assert!(evidence.flagged.is_empty(), "{:#?}", evidence.flagged);
+}
+
+/// Runs a model coarse and fine with the vaccination schedule `$schedule`,
+/// counts the run as accepted when both succeed, and records it as flagged
+/// per `scheduled_run_flagged`.
+macro_rules! vaccinated_row {
+    ($evidence:expr, $index:expr, $label:expr, $simulate:ident, $initial:expr, $parameters:expr,
+     $schedule:expr, $duration:expr, $entries:expr) => {{
+        let with = |step: f64| {
+            SimulationSettings::new($duration, step)
+                .unwrap()
+                .with_vaccination_schedule($schedule.clone())
+                .unwrap()
+        };
+        if let (Ok(run), Ok(reference)) = (
+            $simulate($parameters, $initial, with(1.0)),
+            $simulate($parameters, $initial, with(1.0 / 64.0)),
+        ) {
+            $evidence.accepted[$index] += 1;
+            let local = |state, start: f64, step: f64| {
+                let rate = VaccinationSchedule::new(&[(0.0, $schedule.rate_at(start))]).unwrap();
+                $simulate(
+                    $parameters,
+                    state,
+                    SimulationSettings::new(step, step / 64.0)
+                        .unwrap()
+                        .with_vaccination_schedule(rate)
+                        .unwrap(),
+                )
+                .map(|result| result.trajectory)
+            };
+            if scheduled_run_flagged(
+                &run.trajectory,
+                reference.trajectory.last().unwrap(),
+                $entries,
+                local,
+            ) {
+                $evidence.flagged.push(format!(
+                    "{} {:?} {:?} {:?} duration {}",
+                    $label, $parameters, $initial, $schedule, $duration
+                ));
+            }
+        }
+    }};
+}
+
+#[derive(Debug, Default)]
+struct VaccinatedEvidence {
+    /// Accepted runs of SIR, SEIR, SIRS and SEIRS, in that order.
+    accepted: [u32; 4],
+    flagged: Vec<String>,
+}
+
+/// As `gather`, for runs with a vaccination schedule. The configurations
+/// repeat `gather`'s draws (generators 42 and 7), and a third generator
+/// (seed 13) adds a two-change schedule: the first on a whole day from 0 to
+/// the end of the run, the second 1 to 40 days later, so both on the one-day
+/// and 1/64-day grids, with rates in `[0, 2)` per day. The stability limit
+/// must then hold with the largest vaccination rate added to the model's
+/// fastest rate. SIS has no immune compartment and rejects vaccination.
+fn gather_vaccinated(configurations: u32) -> VaccinatedEvidence {
+    let mut generator = Generator(42);
+    let mut omega_generator = Generator(7);
+    let mut schedule_generator = Generator(13);
+    let mut evidence = VaccinatedEvidence::default();
+    for _ in 0..configurations {
+        let beta = generator.unit() * 2.1;
+        let sigma = (generator.unit() * 2.1).max(1e-3);
+        let gamma = (generator.unit() * 2.1).max(1e-3);
+        let mut duration = 2.0 + (generator.unit() * 40.0).floor();
+        if generator.unit() < 0.3 {
+            duration += generator.unit();
+        }
+        let (a, b, c, d) = (
+            generator.unit(),
+            generator.unit(),
+            generator.unit() * 0.2,
+            generator.unit(),
+        );
+        let omega = (omega_generator.unit() * 2.1).max(1e-3);
+        let first_change = (schedule_generator.unit() * duration).floor();
+        let second_change = first_change + 1.0 + (schedule_generator.unit() * 40.0).floor();
+        let schedule = VaccinationSchedule::new(&[
+            (first_change, schedule_generator.unit() * 2.0),
+            (second_change, schedule_generator.unit() * 2.0),
+        ])
+        .unwrap();
+
+        let total = a + b + c;
+        let sir0 = SirState {
+            susceptible: POPULATION * a / total,
+            infected: POPULATION * b / total,
+            recovered: POPULATION * c / total,
+        };
+        let total = a + b + c + d;
+        let seir0 = SeirState {
+            susceptible: POPULATION * a / total,
+            exposed: POPULATION * d / total,
+            infected: POPULATION * b / total,
+            recovered: POPULATION * c / total,
+        };
+
+        let sir = SirParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+        };
+        vaccinated_row!(
+            evidence,
+            0,
+            "SIR",
+            simulate_sir,
+            sir0,
+            sir,
+            schedule,
+            duration,
+            sir_entries
+        );
+        let seir = SeirParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+        };
+        vaccinated_row!(
+            evidence,
+            1,
+            "SEIR",
+            simulate_seir,
+            seir0,
+            seir,
+            schedule,
+            duration,
+            seir_entries
+        );
+        let sirs = SirsParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+        };
+        vaccinated_row!(
+            evidence,
+            2,
+            "SIRS",
+            simulate_sirs,
+            sir0,
+            sirs,
+            schedule,
+            duration,
+            sir_entries
+        );
+        let seirs = SeirsParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+        };
+        vaccinated_row!(
+            evidence,
+            3,
+            "SEIRS",
+            simulate_seirs,
+            seir0,
+            seirs,
+            schedule,
+            duration,
+            seir_entries
+        );
+    }
+    evidence
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn stability_evidence_with_vaccination() {
+    let evidence = gather_vaccinated(250_000);
+    let [sir, seir, sirs, seirs] = evidence.accepted;
+    println!(
+        "with vaccination: accepted SIR runs: {sir}, accepted SEIR runs: {seir}, \
+         accepted SIRS runs: {sirs}, accepted SEIRS runs: {seirs}, flagged: {}",
         evidence.flagged.len()
     );
     // Enough accepted runs per model that a pass means something.

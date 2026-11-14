@@ -179,6 +179,7 @@ impl Model<4> for SirsParameters {
     fn derivative(
         &self,
         beta_per_day: f64,
+        vaccination_rate: f64,
         population: f64,
         [susceptible, infected, recovered, _]: [f64; 4],
     ) -> [f64; 4] {
@@ -186,10 +187,13 @@ impl Model<4> for SirsParameters {
         let infection_flow = beta_per_day * (susceptible / population) * infected;
         let recovery_flow = self.gamma_per_day * infected;
         let waning_flow = self.omega_per_day * recovered;
+        // Vaccination moves susceptibles straight to the recovered compartment;
+        // it is not an infection, so the cumulative count ignores it.
+        let vaccination_flow = vaccination_rate * susceptible;
         [
-            waning_flow - infection_flow,
+            waning_flow - infection_flow - vaccination_flow,
             infection_flow - recovery_flow,
-            recovery_flow - waning_flow,
+            recovery_flow + vaccination_flow - waning_flow,
             infection_flow,
         ]
     }
@@ -204,19 +208,26 @@ impl Model<4> for SirsParameters {
         initial: &SirState,
         _population: f64,
         final_multiplier: f64,
+        final_vaccination_rate: f64,
     ) {
         let (gamma_per_day, omega_per_day) = (self.gamma_per_day, self.omega_per_day);
         let r0 = metrics.basic_reproduction_number;
         metrics.herd_immunity_threshold = Some(herd_immunity_threshold(r0));
-        // At the endemic equilibrium S* = N / R0, and gamma * I* = omega * R*
-        // with R* = N - S* - I*, which gives
-        // I* / N = (1 - 1/R0) * omega / (omega + gamma). Without waning
-        // (omega = 0) the infection still dies out, so the prevalence is 0, and
-        // with nobody infected at the start it can never take hold. R0 is scaled
-        // by the multiplier the run ends under.
-        metrics.endemic_prevalence = Some(if initial.infected > 0.0 {
-            herd_immunity_threshold(r0 * final_multiplier) * omega_per_day
-                / (omega_per_day + gamma_per_day)
+        // At the endemic equilibrium S* = N / R0, and the recovered balance
+        // omega * R* = gamma * I* + nu * S* with R* = N - S* - I* gives
+        // I* / N = ((1 - 1/R0) * omega - nu / R0) / (omega + gamma). When that
+        // is not positive, vaccination and waning hold the infection below
+        // replacement and it dies out, so the prevalence is 0; so it is without
+        // waning (omega = 0), and with nobody infected at the start it can
+        // never take hold. R0 is scaled by the multiplier, and nu is the
+        // vaccination rate, the run ends under. Without vaccination this is
+        // bit for bit the formula of version 0.2.
+        let effective_r0 = r0 * final_multiplier;
+        let herd = herd_immunity_threshold(effective_r0);
+        metrics.endemic_prevalence = Some(if initial.infected > 0.0 && herd > 0.0 {
+            ((herd * omega_per_day - final_vaccination_rate / effective_r0)
+                / (omega_per_day + gamma_per_day))
+                .max(0.0)
         } else {
             0.0
         });

@@ -112,9 +112,33 @@ assert_eq!(result.metrics.final_size_fraction, None);
 # Ok::<(), SimulationError>(())
 ```
 
+A `VaccinationSchedule` vaccinates a fraction of the susceptibles each day,
+moving them to the recovered compartment, in SIR, SEIR, SIRS and SEIRS (SIS
+has no immune compartment and returns an error):
+
+```rust
+use episim_core::{
+    SimulationError, SimulationSettings, SirParameters, SirState, VaccinationSchedule,
+    simulate_sir,
+};
+
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+
+// 2% of susceptibles vaccinated a day from day 10.
+let campaign = VaccinationSchedule::new(&[(10.0, 0.02)])?;
+let settings = SimulationSettings::new(400.0, 0.25)?.with_vaccination_schedule(campaign)?;
+let result = simulate_sir(parameters, initial_state, settings)?;
+
+// Fewer people are infected than the 93% without vaccination.
+assert!(result.metrics.cumulative_incidence_fraction < 0.8);
+# Ok::<(), SimulationError>(())
+```
+
 Change days must fall on the step grid (a whole number of steps), so that
-every step sees a single transmission rate. `SimulationSettings` holds the
-schedule, so it is `Clone` but not `Copy`; clone settings to reuse them.
+every step sees a single transmission rate and vaccination rate; a
+vaccination schedule may also start on day 0. `SimulationSettings` holds the
+schedules, so it is `Clone` but not `Copy`; clone settings to reuse them.
 
 Two more examples are meant for teaching. One prints a whole outbreak as
 CSV, one row per day, to chart in a spreadsheet; the other prints a table of
@@ -187,7 +211,10 @@ The library contains the SIR, SEIR, SIS, SIRS and SEIRS models and one
 solver. It has no command-line interface, serialization, stochastic or
 agent-based models, age structure, smoothly varying parameters such as
 seasonality, parameter fitting, or estimation of `Rt` from case data.
-Interventions are modelled only as step changes in the transmission rate.
+Interventions are modelled only as step changes in the transmission rate
+and in a vaccination rate that moves susceptibles to the recovered
+compartment; there is no separate vaccinated compartment, no vaccine
+efficacy below 100%, and no fixed number of doses per day.
 
 The solver uses a fixed step and has no error control. Choose a step that is
 small compared with `1 / beta`, `1 / sigma`, `1 / gamma`, and `1 / omega`.

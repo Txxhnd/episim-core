@@ -1,6 +1,6 @@
 use episim_core::{
-    SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationSettings,
-    SirParameters, SirState, SirsParameters, SisParameters, SisState, VaccinationSchedule,
+    SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationSettings, SirParameters,
+    SirState, SirsParameters, SisParameters, SisState, VaccinationSchedule,
     estimate_sir_step_error, estimate_sis_step_error, simulate_seir, simulate_seirs, simulate_sir,
     simulate_sirs, simulate_sis,
 };
@@ -244,9 +244,8 @@ fn vaccination_from_day_20_changes_nothing_before_day_20() {
         }
     }
     assert_eq!(compared, 81);
-    let last = |result: &episim_core::SimulationResult<SirState>| {
-        result.trajectory.last().unwrap().state
-    };
+    let last =
+        |result: &episim_core::SimulationResult<SirState>| result.trajectory.last().unwrap().state;
     assert!(last(&campaign).infected < last(&plain).infected);
     assert!(
         campaign.trajectory.last().unwrap().cumulative_infections
@@ -321,25 +320,29 @@ fn endemic_prevalence_accounts_for_vaccination() {
             .with_record_every(100)
             .unwrap()
     };
-    let (gamma, sigma, omega) = (0.1, 0.2, 0.01);
+    let (gamma, sigma, omega): (f64, f64, f64) = (0.1, 0.2, 0.01);
     let s = 1.0 / 3.0;
 
     // Low rate: the infection stays endemic at a lower level.
     let nu = 0.002;
     let sirs_expected = (1.0 - s - nu / omega * s) / (1.0 + gamma / omega);
     assert!((sirs_expected - 0.6 / 11.0).abs() < 1e-12);
-    let (observed, reported) = endemic(simulate_sirs(SIRS, SIR0, long(nu)), |state| {
-        state.infected
-    });
+    let (observed, reported) = endemic(simulate_sirs(SIRS, SIR0, long(nu)), |state| state.infected);
     assert!((reported - sirs_expected).abs() < 1e-12, "{reported}");
-    assert!((observed - reported).abs() < 1e-6, "{observed} vs {reported}");
+    assert!(
+        (observed - reported).abs() < 1e-6,
+        "{observed} vs {reported}"
+    );
 
     let seirs_expected = (1.0 - s - nu / omega * s) / (1.0 + gamma / sigma + gamma / omega);
     let (observed, reported) = endemic(simulate_seirs(SEIRS, SEIR0, long(nu)), |state| {
         state.infected
     });
     assert!((reported - seirs_expected).abs() < 1e-12, "{reported}");
-    assert!((observed - reported).abs() < 1e-6, "{observed} vs {reported}");
+    assert!(
+        (observed - reported).abs() < 1e-6,
+        "{observed} vs {reported}"
+    );
 
     // High rate: omega (1 - s) < nu s, so vaccination eliminates the infection.
     let (observed, reported) = endemic(simulate_sirs(SIRS, SIR0, long(0.05)), |state| {
@@ -356,7 +359,7 @@ fn endemic_prevalence_accounts_for_vaccination() {
 
 #[test]
 fn step_error_estimate_works_with_vaccination() {
-    let estimate = estimate_sir_step_error(SIR, SIR0, vaccinated(160.0, 0.25, &[(0.0, 0.01)]))
-        .unwrap();
+    let estimate =
+        estimate_sir_step_error(SIR, SIR0, vaccinated(160.0, 0.25, &[(0.0, 0.01)])).unwrap();
     assert!(estimate.max_absolute_error < 1e-3);
 }

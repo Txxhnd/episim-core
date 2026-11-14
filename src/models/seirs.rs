@@ -197,6 +197,7 @@ impl Model<5> for SeirsParameters {
     fn derivative(
         &self,
         beta_per_day: f64,
+        vaccination_rate: f64,
         population: f64,
         [susceptible, exposed, infected, recovered, _]: [f64; 5],
     ) -> [f64; 5] {
@@ -205,11 +206,14 @@ impl Model<5> for SeirsParameters {
         let progression_flow = self.sigma_per_day * exposed;
         let recovery_flow = self.gamma_per_day * infected;
         let waning_flow = self.omega_per_day * recovered;
+        // Vaccination moves susceptibles straight to the recovered compartment;
+        // it is not an infection, so the cumulative count ignores it.
+        let vaccination_flow = vaccination_rate * susceptible;
         [
-            waning_flow - infection_flow,
+            waning_flow - infection_flow - vaccination_flow,
             infection_flow - progression_flow,
             progression_flow - recovery_flow,
-            recovery_flow - waning_flow,
+            recovery_flow + vaccination_flow - waning_flow,
             infection_flow,
         ]
     }
@@ -224,21 +228,29 @@ impl Model<5> for SeirsParameters {
         initial: &SeirState,
         _population: f64,
         final_multiplier: f64,
+        final_vaccination_rate: f64,
     ) {
         let (sigma_per_day, gamma_per_day, omega_per_day) =
             (self.sigma_per_day, self.gamma_per_day, self.omega_per_day);
         let r0 = metrics.basic_reproduction_number;
         metrics.herd_immunity_threshold = Some(herd_immunity_threshold(r0));
-        // At the endemic equilibrium S* = N / R0, sigma * E* = gamma * I* and
-        // gamma * I* = omega * R*, so the N (1 - 1/R0) not susceptible split as
-        // E* : I* : R* = gamma/sigma : 1 : gamma/omega. Only rate ratios appear,
-        // so rescaling every rate cannot overflow. Without waning the infection
-        // dies out, and with nobody exposed or infected at the start it can
-        // never take hold. R0 is scaled by the multiplier the run ends under.
+        // At the endemic equilibrium S* = N / R0 and sigma * E* = gamma * I*,
+        // and the recovered balance omega * R* = gamma * I* + nu * S* with
+        // R* = N - S* - E* - I* gives
+        // I* / N = (1 - 1/R0 - (nu/omega) / R0) / (1 + gamma/sigma + gamma/omega).
+        // Only rate ratios appear, so rescaling every rate cannot overflow.
+        // When the numerator is not positive, vaccination and waning hold the
+        // infection below replacement and it dies out. Without waning it dies
+        // out too, and with nobody exposed or infected at the start it can
+        // never take hold. R0 is scaled by the multiplier, and nu is the
+        // vaccination rate, the run ends under.
+        let effective_r0 = r0 * final_multiplier;
+        let herd = herd_immunity_threshold(effective_r0);
         metrics.endemic_prevalence = Some(
-            if omega_per_day > 0.0 && initial.exposed + initial.infected > 0.0 {
-                herd_immunity_threshold(r0 * final_multiplier)
-                    / (1.0 + gamma_per_day / sigma_per_day + gamma_per_day / omega_per_day)
+            if omega_per_day > 0.0 && initial.exposed + initial.infected > 0.0 && herd > 0.0 {
+                ((herd - final_vaccination_rate / omega_per_day / effective_r0)
+                    / (1.0 + gamma_per_day / sigma_per_day + gamma_per_day / omega_per_day))
+                    .max(0.0)
             } else {
                 0.0
             },

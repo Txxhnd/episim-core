@@ -27,12 +27,13 @@ pub enum SimulationError {
     InvalidMaximumSteps,
     /// The recording interval is zero.
     InvalidRecordInterval,
-    /// A transmission schedule has a day that is not finite and positive, days
-    /// that do not strictly increase, or a multiplier that is not finite and
+    /// A transmission or vaccination schedule has a day that is not finite and
+    /// positive (a vaccination schedule may also start on day 0), days that do
+    /// not strictly increase, or a multiplier or rate that is not finite and
     /// non-negative.
     InvalidSchedule,
-    /// A transmission schedule changes on a day that is not a whole number of
-    /// steps.
+    /// A transmission or vaccination schedule changes on a day that is not a
+    /// whole number of steps.
     ScheduleChangeOffStepGrid {
         /// The first change day that is off the step grid.
         day: f64,
@@ -69,6 +70,9 @@ pub enum SimulationError {
     MetricOverflow,
     /// Memory for the simulation trajectory could not be reserved.
     AllocationFailure,
+    /// A vaccination schedule was given to a model without an immune
+    /// compartment (SIS).
+    VaccinationWithoutImmunity,
 }
 
 impl fmt::Display for SimulationError {
@@ -90,12 +94,12 @@ impl fmt::Display for SimulationError {
                 f.write_str("recording interval must be greater than zero")
             }
             Self::InvalidSchedule => f.write_str(
-                "transmission schedule days must be finite, positive and increasing, \
-                 and multipliers finite and non-negative",
+                "schedule days must be finite, positive (or zero for vaccination) and \
+                 increasing, and multipliers and rates finite and non-negative",
             ),
             Self::ScheduleChangeOffStepGrid { day } => write!(
                 f,
-                "transmission schedule change on day {day} is not a whole number of steps"
+                "schedule change on day {day} is not a whole number of steps"
             ),
             Self::StepLimitExceeded => {
                 f.write_str("required integration steps exceed the configured maximum")
@@ -125,6 +129,9 @@ impl fmt::Display for SimulationError {
             }
             Self::MetricOverflow => f.write_str("derived metric is not finite"),
             Self::AllocationFailure => f.write_str("failed to reserve memory for the trajectory"),
+            Self::VaccinationWithoutImmunity => {
+                f.write_str("vaccination needs a model with an immune compartment; SIS has none")
+            }
         }
     }
 }

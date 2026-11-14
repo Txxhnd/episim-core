@@ -17,8 +17,9 @@ pub(crate) struct SimulationOutput<S> {
 /// recording the initial state, the state after every `record_every`-th
 /// accepted step, and the final state.
 ///
-/// The derivative receives the transmission multiplier for the step, from
-/// the settings' schedule (1 without one), and the state. The last entry of
+/// The derivative receives the transmission multiplier and the vaccination
+/// rate for the step, from the settings' schedules (1 and 0 without them),
+/// and the state. The last entry of
 /// the state is the cumulative infection count `C`, which the derivative
 /// integrates as `dC/dt = beta * S * I / N`. The entries
 /// before it are the compartments, named by `compartment_names`. `C` is
@@ -36,7 +37,7 @@ pub(crate) fn run_simulation<const N: usize, S, D, C>(
     compartment_names: &[&'static str],
 ) -> Result<SimulationOutput<S>, SimulationError>
 where
-    D: Fn(f64, [f64; N]) -> [f64; N],
+    D: Fn(f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
     assert_eq!(compartment_names.len() + 1, N, "one name per compartment");
@@ -74,14 +75,17 @@ where
     )?;
     trajectory.push(observe(time, state));
     for index in 1..=required_steps {
-        // The schedule's changes lie on the step grid, so one multiplier holds
-        // for the whole step and RK4 keeps its order.
+        // The schedules' changes lie on the step grid, so one multiplier and
+        // one vaccination rate hold for the whole step and RK4 keeps its order.
         let multiplier = settings.multiplier_for_step(index - 1);
+        let vaccination_rate = settings.vaccination_rate_for_step(index - 1);
         // A step-error estimate's refined run splits every step, including a
         // shortened final one, into equal substeps; each is checked.
         let substep = step.min(duration - time) / substeps as f64;
         for substep_index in 0..substeps {
-            state = rk4_step(state, substep, |values| derivative(multiplier, values))?;
+            state = rk4_step(state, substep, |values| {
+                derivative(multiplier, vaccination_rate, values)
+            })?;
             if substep_index + 1 < substeps {
                 check_state(
                     &state[..compartments],
@@ -208,7 +212,7 @@ mod tests {
             [initial[0], initial[1], 0.0],
             population,
             settings,
-            |_, [a, b, _]| {
+            |_, _, [a, b, _]| {
                 let [da, db] = derivative([a, b]);
                 [da, db, 0.0]
             },
@@ -247,7 +251,7 @@ mod tests {
             [100.0, 0.0, 0.0],
             100.0,
             settings(10.0, 1.0),
-            |_, _| [-1.0, 1.0, 5.0],
+            |_, _, _| [-1.0, 1.0, 5.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
         )
@@ -366,7 +370,7 @@ mod tests {
             [100.0, 0.0, 0.0],
             200.0,
             settings(10.0, 1.0),
-            |_, _| [-1.0, 1.0, 0.0],
+            |_, _, _| [-1.0, 1.0, 0.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
         );

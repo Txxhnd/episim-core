@@ -199,6 +199,38 @@ The effective reproduction number under a schedule is
 `m(t) * R0 * S / N`. Multiply the value of `effective_reproduction_number`
 by `TransmissionSchedule::multiplier_at(t)`.
 
+## Vaccination
+
+A `VaccinationSchedule` adds a flow from the susceptible to the recovered
+compartment in SIR, SEIR, SIRS and SEIRS:
+
+```text
+dS/dt = ... - nu(t) * S
+dR/dt = ... + nu(t) * S
+```
+
+where `nu(t)` is piecewise constant: 0 until the first change, then the
+rate of the latest change on or before `t`, per day. It is a per-capita
+rate: `nu = 0.01` vaccinates 1% of the remaining susceptibles a day, so the
+number of doses falls as `S` does and `S` never goes negative. Vaccinated
+people join the recovered compartment, so in SIRS and SEIRS their immunity
+wanes at `omega` like natural immunity. Vaccination is not an infection
+and does not add to the cumulative infections `C`. SIS has no immune
+compartment; a vaccination schedule that vaccinates during the run returns
+`VaccinationWithoutImmunity`. The schedule is attached with
+`SimulationSettings::with_vaccination_schedule`, and every change day must
+be a whole number of steps; unlike a transmission schedule it may start on
+day 0.
+
+The metrics follow these rules under vaccination:
+
+| Metric | Under vaccination |
+|---|---|
+| `basic_reproduction_number`, `herd_immunity_threshold` | Unchanged: properties of the infection, not of the intervention. |
+| `final_size_fraction` | `None` once any rate in force during the run is above 0. The final size equation assumes infection is the only way out of S. |
+| `endemic_prevalence` | Computed with the rate `nu` in force at the end of the run (and `R0` scaled by the transmission multiplier, as above). With `s = 1 / R0`, the equilibrium `S* = N s` and the balance `omega R* = gamma I* + nu S*` give `I*/N = ((1 - s) omega - nu s) / (omega + gamma)` for SIRS and `I*/N = (1 - s - (nu/omega) s) / (1 + gamma/sigma + gamma/omega)` for SEIRS. When that is not positive, vaccination and waning keep the infection below replacement and the prevalence is 0. |
+| peak, cumulative infections, incidence | Read from the trajectory as before; vaccination lowers them. |
+
 ## Initial state
 
 Every compartment must be finite and non-negative. Their sum `N` must be

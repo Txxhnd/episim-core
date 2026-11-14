@@ -39,19 +39,31 @@ pub(crate) trait Model<const N: usize> {
     fn to_array(state: &Self::State) -> [f64; N];
     /// The state held in the compartments of `values`.
     fn from_array(values: [f64; N]) -> Self::State;
+    /// Whether the model has a recovered compartment that vaccination can
+    /// move people into.
+    const IMMUNE: bool = true;
     /// Derivative of the compartments and of the cumulative infections when
-    /// the transmission rate is `beta`.
-    fn derivative(&self, beta: f64, population: f64, values: [f64; N]) -> [f64; N];
+    /// the transmission rate is `beta` and a fraction `vaccination_rate` of
+    /// susceptibles is vaccinated per day.
+    fn derivative(
+        &self,
+        beta: f64,
+        vaccination_rate: f64,
+        population: f64,
+        values: [f64; N],
+    ) -> [f64; N];
     /// The infectious compartment, for the peak metrics.
     fn infectious(state: &Self::State) -> f64;
     /// Fills in the metrics that only some models report. `final_multiplier`
-    /// is the transmission multiplier in force at the end of the run.
+    /// and `final_vaccination_rate` are the transmission multiplier and the
+    /// vaccination rate in force at the end of the run.
     fn model_metrics(
         &self,
         metrics: &mut EpidemicMetrics,
         initial: &Self::State,
         population: f64,
         final_multiplier: f64,
+        final_vaccination_rate: f64,
     );
 }
 
@@ -63,24 +75,39 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     settings: SimulationSettings,
 ) -> Result<SimulationResult<M::State>, SimulationError> {
     model.validate()?;
+    if !M::IMMUNE && settings.vaccinates() {
+        return Err(SimulationError::VaccinationWithoutImmunity);
+    }
     let population = M::population(&initial_state)?;
     // A duration shorter than the step is integrated in one shorter step.
-    // Each step lies in one segment of the schedule, so the limit must hold
-    // for the largest transmission rate in force during the run.
+    // Each step lies in one segment of each schedule, so the limit must hold
+    // for the largest transmission rate in force during the run. Susceptibles
+    // also leave at up to the largest vaccination rate, which adds to the
+    // fastest rate.
     validation::stable_step(
         settings.step_days().min(settings.duration_days()),
-        model.fastest_rate(model.beta() * settings.largest_multiplier()),
+        model.fastest_rate(model.beta() * settings.largest_multiplier())
+            + settings.largest_vaccination_rate(),
     )?;
     // Checked now so that an unusable R0 is reported before any integration.
     basic_reproduction_number(model.beta(), model.gamma())?;
 
     let final_multiplier = settings.final_multiplier();
     let varies_transmission = settings.varies_transmission();
+    let final_vaccination_rate = settings.final_vaccination_rate();
+    let vaccinates = settings.vaccinates();
     let output = run_simulation(
         M::to_array(&initial_state),
         population,
         settings,
-        |multiplier, values| model.derivative(model.beta() * multiplier, population, values),
+        |multiplier, vaccination_rate, values| {
+            model.derivative(
+                model.beta() * multiplier,
+                vaccination_rate,
+                population,
+                values,
+            )
+        },
         M::from_array,
         M::COMPARTMENTS,
     )?;
@@ -91,9 +118,16 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         model.gamma(),
         M::infectious,
     )?;
-    model.model_metrics(&mut metrics, &initial_state, population, final_multiplier);
-    // The final size equation assumes a constant transmission rate.
-    if varies_transmission {
+    model.model_metrics(
+        &mut metrics,
+        &initial_state,
+        population,
+        final_multiplier,
+        final_vaccination_rate,
+    );
+    // The final size equation assumes a constant transmission rate and no
+    // way out of the susceptible compartment but infection.
+    if varies_transmission || vaccinates {
         metrics.final_size_fraction = None;
     }
     Ok(SimulationResult {

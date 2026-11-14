@@ -1,12 +1,12 @@
 use crate::error::SimulationError;
-use crate::schedule::TransmissionSchedule;
+use crate::schedule::{TransmissionSchedule, VaccinationSchedule};
 
 const DEFAULT_MAX_STEPS: usize = 1_000_000;
 
 /// Validated simulation duration, fixed timestep, integration step limit,
-/// recording interval, and optional transmission schedule.
+/// recording interval, and optional transmission and vaccination schedules.
 ///
-/// Settings are `Clone` but not `Copy`, because they can hold a schedule.
+/// Settings are `Clone` but not `Copy`, because they can hold schedules.
 /// Clone them to reuse them after passing them to a simulation.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimulationSettings {
@@ -15,6 +15,7 @@ pub struct SimulationSettings {
     max_steps: usize,
     record_every: usize,
     transmission_schedule: Option<TransmissionSchedule>,
+    vaccination_schedule: Option<VaccinationSchedule>,
     /// Number of equal RK4 substeps each step is integrated in; 1 except in
     /// the refined run of a step-error estimate.
     substeps: usize,
@@ -44,6 +45,7 @@ impl SimulationSettings {
             max_steps: DEFAULT_MAX_STEPS,
             record_every: 1,
             transmission_schedule: None,
+            vaccination_schedule: None,
             substeps: 1,
         })
     }
@@ -114,16 +116,58 @@ impl SimulationSettings {
         self,
         schedule: TransmissionSchedule,
     ) -> Result<Self, SimulationError> {
-        for &(day, _) in schedule.changes() {
-            let on_grid = (day / self.step_days).round() * self.step_days;
-            if (on_grid - day).abs() > 4.0 * f64::EPSILON * day {
-                return Err(SimulationError::ScheduleChangeOffStepGrid { day });
-            }
-        }
+        check_on_step_grid(schedule.changes(), self.step_days)?;
         Ok(Self {
             transmission_schedule: Some(schedule),
             ..self
         })
+    }
+
+    /// Vaccinates susceptibles at the rates of `schedule` over the run:
+    /// `rate * S` people a day move from the susceptible to the recovered
+    /// compartment. Vaccination does not count as infection, so it does not
+    /// add to the cumulative infections.
+    ///
+    /// As for [`with_transmission_schedule`](Self::with_transmission_schedule),
+    /// every change must fall on the step grid; day 0 always does. Changes on
+    /// or after the end of the run have no effect. The stability limit adds
+    /// the largest vaccination rate in force during the run to the model's
+    /// fastest rate, since susceptibles now also leave at that rate.
+    ///
+    /// SIS has no immune compartment: running it with a schedule that
+    /// vaccinates during the run returns
+    /// [`SimulationError::VaccinationWithoutImmunity`].
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::ScheduleChangeOffStepGrid`] with the first
+    /// day that is not a whole number of steps.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use episim_core::{SimulationError, SimulationSettings, VaccinationSchedule};
+    ///
+    /// // 1% of susceptibles a day from day 30.
+    /// let campaign = VaccinationSchedule::new(&[(30.0, 0.01)])?;
+    /// let settings = SimulationSettings::new(160.0, 0.25)?.with_vaccination_schedule(campaign)?;
+    /// assert!(settings.vaccination_schedule().is_some());
+    /// # Ok::<(), SimulationError>(())
+    /// ```
+    pub fn with_vaccination_schedule(
+        self,
+        schedule: VaccinationSchedule,
+    ) -> Result<Self, SimulationError> {
+        check_on_step_grid(schedule.changes(), self.step_days)?;
+        Ok(Self {
+            vaccination_schedule: Some(schedule),
+            ..self
+        })
+    }
+
+    /// The vaccination schedule, if one was attached.
+    pub fn vaccination_schedule(&self) -> Option<&VaccinationSchedule> {
+        self.vaccination_schedule.as_ref()
     }
 
     /// The transmission schedule, if one was attached.
@@ -139,19 +183,52 @@ impl SimulationSettings {
             .filter(|&&(day, _)| day < self.duration_days)
     }
 
+    /// The vaccination schedule's changes that take effect before the end of
+    /// the run.
+    fn vaccination_changes_in_run(&self) -> impl Iterator<Item = &(f64, f64)> {
+        self.vaccination_schedule
+            .iter()
+            .flat_map(VaccinationSchedule::changes)
+            .filter(|&&(day, _)| day < self.duration_days)
+    }
+
     /// Multiplier for the step that starts at `start_index` steps. Changes
     /// are matched by step index, not by comparing times, so rounding in
     /// `index * step` cannot move a step into the wrong segment.
     pub(crate) fn multiplier_for_step(&self, start_index: usize) -> f64 {
-        let Some(schedule) = &self.transmission_schedule else {
-            return 1.0;
-        };
-        // The days increase, so their step indices do too: a binary search
-        // keeps a dense schedule from costing a scan per step.
-        let changes = schedule.changes();
-        let in_force = changes
-            .partition_point(|&(day, _)| (day / self.step_days).round() <= start_index as f64);
-        in_force.checked_sub(1).map_or(1.0, |last| changes[last].1)
+        self.transmission_schedule.as_ref().map_or(1.0, |schedule| {
+            value_for_step(schedule.changes(), self.step_days, start_index, 1.0)
+        })
+    }
+
+    /// Vaccination rate for the step that starts at `start_index` steps,
+    /// matched by step index as in [`multiplier_for_step`](Self::multiplier_for_step).
+    pub(crate) fn vaccination_rate_for_step(&self, start_index: usize) -> f64 {
+        self.vaccination_schedule.as_ref().map_or(0.0, |schedule| {
+            value_for_step(schedule.changes(), self.step_days, start_index, 0.0)
+        })
+    }
+
+    /// Largest vaccination rate in force at any time during the run, at least 0.
+    pub(crate) fn largest_vaccination_rate(&self) -> f64 {
+        self.vaccination_changes_in_run()
+            .map(|&(_, rate)| rate)
+            .fold(0.0, f64::max)
+    }
+
+    /// Vaccination rate in force at the end of the run.
+    pub(crate) fn final_vaccination_rate(&self) -> f64 {
+        self.vaccination_changes_in_run()
+            .last()
+            .map_or(0.0, |&(_, rate)| rate)
+    }
+
+    /// Whether anyone is vaccinated during the run. Unlike
+    /// [`varies_transmission`](Self::varies_transmission), only changes before
+    /// the end of the run count: a rate first in force afterwards changes
+    /// nothing.
+    pub(crate) fn vaccinates(&self) -> bool {
+        self.largest_vaccination_rate() > 0.0
     }
 
     /// Largest multiplier in force at any time during the run, at least 1.
@@ -215,4 +292,28 @@ impl SimulationSettings {
     pub fn record_every(&self) -> usize {
         self.record_every
     }
+}
+
+/// Rejects the first change whose day is not a whole number of steps, within
+/// four units in the last place.
+fn check_on_step_grid(changes: &[(f64, f64)], step_days: f64) -> Result<(), SimulationError> {
+    for &(day, _) in changes {
+        let on_grid = (day / step_days).round() * step_days;
+        if (on_grid - day).abs() > 4.0 * f64::EPSILON * day {
+            return Err(SimulationError::ScheduleChangeOffStepGrid { day });
+        }
+    }
+    Ok(())
+}
+
+/// Value of a schedule for the step that starts at `start_index` steps, or
+/// `default` before its first change.
+fn value_for_step(changes: &[(f64, f64)], step_days: f64, start_index: usize, default: f64) -> f64 {
+    // The days increase, so their step indices do too: a binary search
+    // keeps a dense schedule from costing a scan per step.
+    let in_force =
+        changes.partition_point(|&(day, _)| (day / step_days).round() <= start_index as f64);
+    in_force
+        .checked_sub(1)
+        .map_or(default, |last| changes[last].1)
 }

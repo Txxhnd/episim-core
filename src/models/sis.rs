@@ -167,6 +167,8 @@ impl Model<3> for SisParameters {
         self.gamma_per_day
     }
 
+    const IMMUNE: bool = false;
+
     fn fastest_rate(&self, beta_per_day: f64) -> f64 {
         // beta + gamma is the decay rate of a small departure from the state with
         // everyone infected. The 1.25 * gamma floor keeps gamma * step at most
@@ -190,6 +192,7 @@ impl Model<3> for SisParameters {
     fn derivative(
         &self,
         beta_per_day: f64,
+        _vaccination_rate: f64,
         population: f64,
         [susceptible, infected, _]: [f64; 3],
     ) -> [f64; 3] {
@@ -213,6 +216,7 @@ impl Model<3> for SisParameters {
         initial: &SisState,
         _population: f64,
         final_multiplier: f64,
+        _final_vaccination_rate: f64,
     ) {
         // At the endemic equilibrium S* = N / R0, so I* / N = 1 - 1/R0, with R0
         // scaled by the multiplier the run ends under. With nobody infected at
