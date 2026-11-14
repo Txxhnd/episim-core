@@ -17,8 +17,12 @@ pub struct Observation<S> {
 /// Numerical health indicators collected over a whole simulation.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SimulationDiagnostics {
-    /// Number of integration steps executed.
+    /// Number of accepted integration steps.
     pub steps_executed: usize,
+    /// Number of trial steps that error control rejected and repeated with a
+    /// smaller step. Always 0 for a fixed-step run, which has no error
+    /// control. Rejected steps count towards the step limit.
+    pub rejected_steps: usize,
     /// Largest absolute difference, in individuals, between the total
     /// population after any accepted step and the initial population.
     pub maximum_absolute_population_drift: f64,

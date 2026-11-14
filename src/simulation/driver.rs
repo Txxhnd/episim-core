@@ -62,6 +62,7 @@ where
     let mut trajectory = reserve_trajectory(capacity)?;
     let mut diagnostics = SimulationDiagnostics {
         steps_executed: 0,
+        rejected_steps: 0,
         maximum_absolute_population_drift: 0.0,
         maximum_relative_population_drift: 0.0,
         tolerated_negative_value_count: 0,
@@ -414,6 +415,7 @@ mod tests {
     fn check(state: [f64; 2], population: f64) -> Result<usize, SimulationError> {
         let mut diagnostics = SimulationDiagnostics {
             steps_executed: 0,
+            rejected_steps: 0,
             maximum_absolute_population_drift: 0.0,
             maximum_relative_population_drift: 0.0,
             tolerated_negative_value_count: 0,

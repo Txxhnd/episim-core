@@ -1,4 +1,4 @@
-use episim_core::{SimulationError, SimulationSettings};
+use episim_core::{SimulationError, SimulationSettings, SirParameters, SirState, simulate_sir};
 
 #[test]
 fn settings_accepts_positive_finite_duration_and_step() {
@@ -82,4 +82,24 @@ fn settings_accepts_explicit_record_interval() {
     assert_eq!(settings.max_steps(), 5_000_000);
     assert_eq!(settings.duration_days(), 10.0);
     assert_eq!(settings.step_days(), Some(0.25));
+}
+
+#[test]
+fn fixed_step_runs_reject_no_steps() {
+    let parameters = SirParameters {
+        beta_per_day: 0.3,
+        gamma_per_day: 0.1,
+    };
+    let initial_state = SirState {
+        susceptible: 990.0,
+        infected: 10.0,
+        recovered: 0.0,
+    };
+    let settings = SimulationSettings::new(10.0, 0.25).unwrap();
+    let diagnostics = simulate_sir(parameters, initial_state, settings)
+        .unwrap()
+        .diagnostics;
+    // A fixed-step run has no error control, so it never repeats a step.
+    assert_eq!(diagnostics.rejected_steps, 0);
+    assert_eq!(diagnostics.steps_executed, 40);
 }
