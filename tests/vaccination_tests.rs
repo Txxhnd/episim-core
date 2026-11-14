@@ -288,17 +288,58 @@ fn sis_rejects_vaccination() {
 }
 
 #[test]
-fn stability_limit_adds_the_largest_vaccination_rate() {
+fn stability_limit_counts_the_largest_vaccination_rate_one_and_a_quarter_times() {
     let changes = [(0.0, 0.2), (10.0, 1.0)];
-    // max(beta, gamma) + largest rate = 0.3 + 1.0, times a step of 2, exceeds 2.
+    // max(beta, gamma) + 1.25 * largest rate = 0.3 + 1.25, times a step of 2,
+    // exceeds 2.
     assert_eq!(
         simulate_sir(SIR, SIR0, vaccinated(40.0, 2.0, &changes)),
         Err(SimulationError::TimeStepTooLarge {
-            max_step_days: 2.0 / (0.3 + 1.0)
+            max_step_days: 2.0 / (0.3 + 1.25 * 1.0)
         })
     );
-    // A change at the end of the run never takes effect: 0.3 + 0.2 is fine.
+    // A change at the end of the run never takes effect: 0.3 + 1.25 * 0.2 is
+    // fine.
     assert!(simulate_sir(SIR, SIR0, vaccinated(10.0, 2.0, &changes)).is_ok());
+}
+
+#[test]
+fn stability_limit_rejects_a_step_that_vaccinates_most_of_the_population_inaccurately() {
+    // Found by the vaccination stability evidence with a limit of
+    // fastest rate + vaccination rate. The sum of the rates is 1.98 per day, so
+    // a one-day step was accepted, but on the last day vaccination at 1.52 per
+    // day moves most of the population, and one RK4 step keeps 34% of the
+    // susceptibles where the exact flow keeps 14%: the run ended 0.1025 N
+    // away from a fine one.
+    let parameters = SirsParameters {
+        beta_per_day: 0.008038328867017252,
+        gamma_per_day: 0.1550932250794995,
+        omega_per_day: 0.29745673276808854,
+    };
+    let initial = SirState {
+        susceptible: 343.19838227169055,
+        infected: 483.14762901743836,
+        recovered: 173.65398871087103,
+    };
+    let changes = [(23.0, 1.5232808904083284), (56.0, 1.0414896181523285)];
+    let fastest = parameters.beta_per_day
+        + parameters.gamma_per_day
+        + parameters.omega_per_day
+        + 1.25 * changes[0].1;
+    assert_eq!(
+        simulate_sirs(parameters, initial, vaccinated(24.0, 1.0, &changes)),
+        Err(SimulationError::TimeStepTooLarge {
+            max_step_days: 2.0 / fastest
+        })
+    );
+    // At a step the limit accepts, the run stays close to a fine one.
+    let run = simulate_sirs(parameters, initial, vaccinated(24.0, 0.5, &changes)).unwrap();
+    let fine = simulate_sirs(parameters, initial, vaccinated(24.0, 1.0 / 64.0, &changes)).unwrap();
+    let (last, reference) = (
+        run.trajectory.last().unwrap().state,
+        fine.trajectory.last().unwrap().state,
+    );
+    assert!((last.susceptible - reference.susceptible).abs() < 0.01 * 1000.0);
 }
 
 /// Final infected fraction of a long run, and the reported endemic prevalence.
