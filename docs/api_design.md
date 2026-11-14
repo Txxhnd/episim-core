@@ -16,7 +16,7 @@ private.
 | `estimate_sir_step_error`, `estimate_seir_step_error`, `estimate_sis_step_error`, `estimate_sirs_step_error`, `estimate_seirs_step_error` | function | Estimate the error the timestep introduces, by comparing with a run at half the step. |
 | `SirParameters`, `SeirParameters`, `SisParameters`, `SirsParameters`, `SeirsParameters` | struct | Rate parameters, per day. |
 | `SirState`, `SeirState`, `SisState` | struct | Compartment values (`SirState` also for SIRS, `SeirState` also for SEIRS); used for the initial state and for each observation. |
-| `SimulationSettings` | struct | Duration, timestep, step limit, recording interval, and optional transmission and vaccination schedules. `Clone`, not `Copy`. |
+| `SimulationSettings` | struct | Duration, step limit, optional transmission and vaccination schedules, and how the run is integrated: a fixed timestep (`new`), or adaptive steps with a recording interval and tolerances (`adaptive`). `Clone`, not `Copy`. |
 | `TransmissionSchedule` | struct | Piecewise-constant multiplier on the transmission rate, attached with `SimulationSettings::with_transmission_schedule`; `multiplier_at(day)` gives the multiplier in force. |
 | `VaccinationSchedule` | struct | Piecewise-constant vaccination rate per day, the fraction of susceptibles moved to the recovered compartment, attached with `SimulationSettings::with_vaccination_schedule`; `rate_at(day)` gives the rate in force. Not for SIS. |
 | `SimulationResult<S>` | struct | Trajectory, metrics, and diagnostics. The diagnostics count accepted steps in `steps_executed` and steps rejected by error control in `rejected_steps`, which is always 0 for a fixed-step run. |
@@ -58,6 +58,16 @@ pub fn simulate_seir(
   `with_record_every` records only every N-th step and rejects zero.
   The getters `step_days()` and `record_every()` return an `Option`, which
   is `Some` for these fixed-step settings.
+  `SimulationSettings::adaptive(duration_days, record_interval_days)` makes
+  settings for the adaptive solver instead, with the same step limit;
+  `with_tolerances(relative_tolerance, absolute_tolerance_fraction)` changes
+  its tolerances from `1e-6` and `1e-9`. The second is a fraction of the
+  initial population, so the names carry the units. For adaptive settings
+  `step_days()` and `record_every()` are `None`, and
+  `record_interval_days()`, `relative_tolerance()` and
+  `absolute_tolerance_fraction()` are `Some`; for fixed-step settings it is
+  the other way round. `with_record_every` rejects adaptive settings and
+  `with_tolerances` rejects fixed-step ones.
 - **No panics on bad input.** The simulation functions and the settings
   constructors return `Result`.
 - **No hidden state.** There are no globals and no randomness; the same
@@ -72,7 +82,7 @@ pub fn simulate_seir(
 
 | Group | Variants | When |
 |---|---|---|
-| Invalid configuration | `InvalidParameter { name }`, `InvalidDuration`, `InvalidTimeStep`, `InvalidMaximumSteps`, `InvalidRecordInterval`, `InvalidSchedule`, `ScheduleChangeOffStepGrid { day }`, `TimeStepTooLarge { max_step_days }`, `VaccinationWithoutImmunity` | A rate, duration, timestep, step limit, recording interval or transmission or vaccination schedule is outside its valid range, a vaccination schedule is given to SIS, a schedule change is not a whole number of steps, or the timestep is too large for stable integration (the model's fastest decay rate times the step is above 2; `max_step_days` is the largest step that would be accepted). `name` is the field name, for example `"gamma_per_day"`. |
+| Invalid configuration | `InvalidParameter { name }`, `InvalidDuration`, `InvalidTimeStep`, `InvalidMaximumSteps`, `InvalidRecordInterval`, `InvalidTolerance`, `InvalidSchedule`, `ScheduleChangeOffStepGrid { day }`, `TimeStepTooLarge { max_step_days }`, `VaccinationWithoutImmunity` | A rate, duration, timestep, step limit, recording interval, tolerance or transmission or vaccination schedule is outside its valid range, a step count is given to adaptive settings or tolerances to fixed-step ones, a vaccination schedule is given to SIS, a schedule change is not a whole number of steps, or the timestep is too large for stable integration (the model's fastest decay rate times the step is above 2; `max_step_days` is the largest step that would be accepted). `name` is the field name, for example `"gamma_per_day"`. |
 | Invalid initial population | `InvalidInitialState { compartment }`, `InvalidPopulation` | A compartment is negative or not finite, or the total is zero or not finite. |
 | Numerical instability | `NonFiniteIntermediate { stage }`, `NonFiniteNumericalState { compartment }`, `NegativeCompartment { compartment }`, `PopulationConservationViolation` | The integration produced a value the library will not accept. |
 | Resource limits | `StepLimitExceeded`, `TimeStepTooSmall`, `AllocationFailure` | The run needs more steps than allowed, a step too small for `f64` time, or more memory than could be reserved. |
@@ -102,7 +112,9 @@ match simulate_sir(parameters, initial_state, settings) {
 
 The public API may still change before 1.0. Version 0.2 made
 `SimulationSettings` `Clone` but not `Copy`, because it can hold a
-transmission schedule.
+transmission schedule. Version 0.3 makes `step_days()` and `record_every()`
+return an `Option` and adds `rejected_steps` to `SimulationDiagnostics`,
+for the adaptive solver.
 `SimulationError` is marked `#[non_exhaustive]`: it may gain variants, so
 the compiler requires a wildcard arm when you match on it.
 `EpidemicMetrics` is `#[non_exhaustive]` too: it may gain fields, so code

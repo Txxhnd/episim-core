@@ -96,8 +96,9 @@ compartment, so it is neither sign-checked nor summed into `N(t)`.
 
 ## Limitations of a fixed step
 
-- There is no adaptive step control and no error estimate. Accuracy depends
-  entirely on the step you choose.
+- A fixed-step run has no step control and no error estimate. Accuracy
+  depends entirely on the step you choose. Adaptive settings choose the
+  step for you; see "Adaptive step control" below.
 - RK4 is an explicit method. If the step is large compared with the fastest
   time scale (`1 / beta`, `1 / sigma`, or `1 / gamma`), the solution becomes
   inaccurate and, past a limit, unstable.
@@ -241,6 +242,82 @@ step index, and `with_vaccination_schedule` rejects a change day off the step
 grid with `ScheduleChangeOffStepGrid { day }`. Day 0 is always on the grid,
 so vaccination can start with the run.
 
+## Adaptive step control
+
+`SimulationSettings::adaptive(duration_days, record_interval_days)` selects
+a second solver, the Dormand–Prince 5(4) pair: a fifth-order Runge-Kutta
+step with an embedded fourth-order one, whose difference estimates the
+step's error (Hairer, Nørsett and Wanner, *Solving Ordinary Differential
+Equations I*, 2nd ed., Table II.5.2 and §II.6). It needs six derivative
+evaluations per step, because the last stage of a step is the first of the
+next. Fixed-step RK4 stays the default.
+
+**Tolerances and their units.** `with_tolerances(relative_tolerance,
+absolute_tolerance_fraction)`: the first is a fraction of each value, the
+second a fraction of the initial population `N`. The defaults are `1e-6`
+and `1e-9`. A trial step is accepted when
+
+```text
+sqrt(mean_i (error_i / (absolute_fraction * N + relative * max(|before_i|, |after_i|)))^2) <= 1
+```
+
+over the compartments and the cumulative infections. The tolerances bound
+this estimate for each step, not the error of the run, which accumulates:
+for the reference SIR outbreak (`beta = 0.3`, `gamma = 0.1`, 10 infected in
+1,000, 160 days) the defaults give an error of 5.5e-4 people, in 54 accepted
+and 3 rejected steps. Tolerances looser than the defaults have not been
+validated.
+
+**Step size.** After each trial the step is multiplied by
+`0.9 * error^(-1/5)`, kept between 0.2 and 5, and not allowed to grow right
+after a rejection. The first step comes from Hairer's rule (`HINIT` in
+`DOPRI5`).
+
+**The step cap.** No step is longer than `2 / fastest rate`, with the
+fastest rate of "Limitations of a fixed step" above, the vaccination rate
+counted 1.25 times: the largest step a fixed-step run with the same rates
+would be allowed. Error control alone is not enough. Once an outbreak has
+decayed, the error estimate permits ever longer steps, until the method
+sits at the edge of its stability region (about 3.3 for `rate * step`).
+There a compartment near zero changes sign from step to step, at the size
+of the absolute tolerance, while the error estimate stays within tolerance.
+The design study (`design/022-adaptive-step-control.md`, Q5) measured this
+on a prototype: without a cap, 1% to 17% of random configurations per model
+went wrong at these tolerances; with the cap of 2, none of 50,000 per model
+did, and a cap of 3 still failed 898 SIS runs. There is therefore no
+`TimeStepTooLarge` for adaptive settings, but the stability limit still
+applies, as a cap.
+
+**Schedule changes.** The solver stops exactly at every transmission and
+vaccination change inside the run and evaluates the derivative again there,
+so no step crosses a change and the changes may fall on any day:
+`ScheduleChangeOffStepGrid` does not apply. When the time left to a stop is
+between one and two steps, it is split into two halves, which avoids a
+sliver of a final step without exceeding the cap.
+
+**Recorded observations.** The trajectory holds day zero, every
+`record_interval_days`, and the end; times are `index * interval`, never a
+running sum. Steps do not land on those times. An observation between two
+steps comes from the method's fourth-order dense output, which costs no
+extra derivative evaluations.
+
+**Checks.** Every accepted step and every interpolated observation passes
+the checks of "Checks on every accepted state": finite, not below the
+negative tolerance, population conserved. A rejected trial step is
+discarded unchecked. A non-finite value in any stage is an error, as in
+RK4, not a rejected step.
+
+**Limits.** `max_steps` counts accepted and rejected steps together, so
+`StepLimitExceeded` can be returned part-way through a run. It also limits
+the number of recorded observations, and that part is checked before the
+run starts. `steps_executed` in the diagnostics is the number of accepted
+steps and `rejected_steps` the number of rejected ones.
+
+**Evidence.** The step cap rests on the design study's measurements, which
+were made on a prototype, at 50,000 draws, without schedules. Kept,
+repeatable evidence for this solver, like that for the fixed-step limit, is
+not in the repository yet.
+
 ## Estimating the step error
 
 Halving the step divides RK4's error by about 16. The difference between a
@@ -262,6 +339,14 @@ days over 1 day it reported an error of 0.)
 |---|---|
 | `max_absolute_error` | Estimated largest error of any compartment at any recorded time, in individuals. |
 | `max_relative_error` | The same, divided by the initial population. |
+
+With adaptive settings there is no step to halve. The second run has both
+tolerances divided by 32 instead, records the same times, and the largest
+difference between the two runs is reported as it is, without the 16/15
+factor: a tolerance 32 times tighter leaves about 3% of the error. For the
+reference SIR outbreak at the default tolerances the estimate is 5.5e-4
+people, and the error measured against RK4 at 1/1024 day is 5.5e-4. Each of
+the two runs has its own step limit.
 
 Limits of the estimate:
 

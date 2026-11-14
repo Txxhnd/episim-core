@@ -15,6 +15,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   step-error estimates. `rate_at(day)` gives the rate in force.
 - `SimulationError::VaccinationWithoutImmunity`, returned when SIS is run
   with a schedule that vaccinates.
+- An adaptive solver, opt-in:
+  `SimulationSettings::adaptive(duration_days, record_interval_days)` runs
+  any model with a Dormand–Prince 5(4) method that chooses its own steps and
+  records at the given interval. Every step is capped at the fixed-step
+  stability limit, and schedule changes may fall on any day. Fixed-step RK4
+  remains the default and is unchanged.
+- `SimulationSettings::with_tolerances(relative_tolerance,
+  absolute_tolerance_fraction)`, with defaults `1e-6` and `1e-9`; the second
+  is a fraction of the initial population.
+- `SimulationSettings::record_interval_days()`, `relative_tolerance()` and
+  `absolute_tolerance_fraction()`.
+- `SimulationError::InvalidTolerance`.
 
 ### Changed
 
@@ -24,6 +36,11 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 - **Breaking:** `SimulationDiagnostics` has a new field, `rejected_steps`,
   always 0 for fixed-step runs. Code that builds the struct must set it.
   `steps_executed` counts accepted steps, as before.
+- The `estimate_*_step_error` functions accept adaptive settings: they
+  rerun with both tolerances divided by 32 and report the largest
+  difference.
+- `SimulationSettings::with_record_every` returns `InvalidRecordInterval`
+  for adaptive settings.
 - Under vaccination the stability limit adds 1.25 times the largest
   vaccination rate in force to the model's fastest rate, `final_size_fraction`
   is `None`, and

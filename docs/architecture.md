@@ -14,14 +14,29 @@ simulate_sir / _seir / _sis / _sirs / _seirs   src/models/
   2. validate the initial state and
      compute the fixed population N
      apply the stability limit and check R0
-  3. run_simulation                   src/simulation/driver.rs
+  3. fixed-step settings:
+     run_simulation                   src/simulation/driver.rs
        - count steps, enforce the step limit
        - reserve the trajectory
        - for each step:
            look up the step's transmission multiplier
+           and vaccination rate
            rk4_step                   src/solver/rk4.rs
            check the new state
            record an observation
+     adaptive settings:
+     run_adaptive                     src/simulation/adaptive.rs
+       - lay out the record times, reserve the trajectory
+       - for each segment between schedule changes:
+           evaluate the slope with the segment's parameters
+           until the segment's end:
+             choose a step: error control, the stability
+             cap, and landing on the segment's end
+             dp54_step                src/solver/dp54.rs
+             reject and shrink, or accept
+             check the new state
+             record the observations inside the step
+             from the dense output, each checked
   4. calculate_metrics                src/metrics.rs
   5. assemble SimulationResult        src/result.rs
 ```
@@ -32,15 +47,17 @@ simulate_sir / _seir / _sis / _sirs / _seirs   src/models/
 |---|---|---|
 | `lib.rs` | public | Crate attributes and re-exports. |
 | `error.rs` | type is public | `SimulationError` and its `Display` text. |
-| `settings.rs` | type is public | `SimulationSettings`: validated duration, step, step limit, recording interval, and transmission schedule, with the per-step multiplier lookups. |
+| `settings.rs` | type is public | `SimulationSettings`: validated duration, step limit, schedules, and either a fixed step or adaptive tolerances, with the schedule lookups each driver needs. |
 | `schedule.rs` | type is public | `TransmissionSchedule`: a validated piecewise-constant multiplier on `beta`. |
 | `validation.rs` | private | Range checks for rates and for the initial population. |
 | `models/mod.rs` | private | The private `Model` trait and the shared `simulate` and `estimate` pipeline. |
 | `models/sir.rs`, `models/seir.rs`, `models/sis.rs`, `models/sirs.rs`, `models/seirs.rs` | types and functions are public | Parameter and state types, each model's `Model` implementation (equations, stability rate, model-specific metrics), and the public `simulate_*` and `estimate_*_step_error` functions, which call the shared pipeline. |
 | `solver/rk4.rs` | private | One RK4 step over a fixed-size array, with finiteness checks. |
-| `simulation/driver.rs` | private | Step counting, time handling, trajectory storage, and per-state checks. |
+| `solver/dp54.rs` | private | One Dormand–Prince 5(4) step: the solution, its error estimate, the end slope, and the dense output. |
+| `simulation/driver.rs` | private | The fixed-step run: step counting, time handling, trajectory storage, and the per-state checks both drivers use. |
+| `simulation/adaptive.rs` | private | The adaptive run: step-size control, the stability cap, stops at schedule changes, and records from the dense output. |
 | `metrics.rs` | type is public | `EpidemicMetrics` and its calculation from a trajectory. |
-| `accuracy.rs` | type is public | `StepErrorEstimate` and the comparison of a run with its half-step run. |
+| `accuracy.rs` | type is public | `StepErrorEstimate` and the comparison of a run with its refined run. |
 | `result.rs` | types are public | `Observation`, `SimulationDiagnostics`, `SimulationResult`. |
 
 The modules themselves are private. Public types are re-exported from the

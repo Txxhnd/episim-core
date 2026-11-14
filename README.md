@@ -2,14 +2,15 @@
 
 A small Rust library for deterministic epidemiological simulation. It
 integrates the SIR, SEIR, SIS, SIRS and SEIRS compartmental models with a
-fixed-step classical fourth-order Runge-Kutta (RK4) solver, optionally with a
-schedule of interventions that change transmission over time. It returns the
-full trajectory, model-derived metrics, and numerical diagnostics.
+fixed-step classical fourth-order Runge-Kutta (RK4) solver, or with an
+adaptive solver that chooses its own steps, optionally with schedules of
+interventions that change transmission and vaccinate over time. It returns
+the full trajectory, model-derived metrics, and numerical diagnostics.
 
 It is a small, dependency-free library with checked numerics, for embedding
 in Rust programs and for teaching. It is not a replacement for broader tools
 such as EpiModel or `{epidemics}` in R, which add stochastic, network and
-age-structured models and adaptive solvers.
+age-structured models.
 
 - Pure Rust, no runtime dependencies, no `unsafe` code.
 - The simulation functions and the settings constructors return a `Result`
@@ -140,6 +141,38 @@ every step sees a single transmission rate and vaccination rate; a
 vaccination schedule may also start on day 0. `SimulationSettings` holds the
 schedules, so it is `Clone` but not `Copy`; clone settings to reuse them.
 
+### Letting the solver choose the step
+
+`SimulationSettings::adaptive` takes a duration and a recording interval
+instead of a timestep. The solver, an adaptive Dormand–Prince 5(4) method,
+then takes steps as long as its error tolerances allow, and schedule changes
+may fall on any day:
+
+```rust
+use episim_core::{
+    SimulationError, SimulationSettings, SirParameters, SirState, TransmissionSchedule,
+    simulate_sir,
+};
+
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+
+// 160 days, one observation a day, and a lockdown from day 20.3 to day 50.7.
+let lockdown = TransmissionSchedule::new(&[(20.3, 0.4), (50.7, 1.0)])?;
+let settings = SimulationSettings::adaptive(160.0, 1.0)?.with_transmission_schedule(lockdown)?;
+let result = simulate_sir(parameters, initial_state, settings)?;
+
+assert_eq!(result.trajectory.len(), 161);
+// It took fewer steps than there are days.
+assert!(result.diagnostics.steps_executed < 160);
+# Ok::<(), SimulationError>(())
+```
+
+`with_tolerances(relative, absolute_fraction)` sets the tolerances: the
+first is a fraction of each value, the second a fraction of the initial
+population. The defaults are `1e-6` and `1e-9`. Fixed-step RK4 remains the
+default solver.
+
 Two more examples are meant for teaching. One prints a whole outbreak as
 CSV, one row per day, to chart in a spreadsheet; the other prints a table of
 how peak, timing and final size change with R0:
@@ -207,8 +240,8 @@ is not the clinical incubation period.
 
 ## Scope and limitations
 
-The library contains the SIR, SEIR, SIS, SIRS and SEIRS models and one
-solver. It has no command-line interface, serialization, stochastic or
+The library contains the SIR, SEIR, SIS, SIRS and SEIRS models and two
+solvers. It has no command-line interface, serialization, stochastic or
 agent-based models, age structure, smoothly varying parameters such as
 seasonality, parameter fitting, or estimation of `Rt` from case data.
 Interventions are modelled only as step changes in the transmission rate
@@ -216,7 +249,15 @@ and in a vaccination rate that moves susceptibles to the recovered
 compartment; there is no separate vaccinated compartment, no vaccine
 efficacy below 100%, and no fixed number of doses per day.
 
-The solver uses a fixed step and has no error control. Choose a step that is
+There are two solvers. `SimulationSettings::new` selects the default, RK4
+with a fixed step and no error control. `SimulationSettings::adaptive`
+selects a Dormand–Prince solver that controls an estimate of each step's
+error; it still keeps every step within the stability limit below, and it
+controls the error of each step, not of the whole run. The adaptive solver
+is new in 0.3.0; its stability evidence is described in
+[Numerical methods](https://github.com/Txxhnd/episim-core/blob/master/docs/numerical_methods.md).
+
+With a fixed step, choose one that is
 small compared with `1 / beta`, `1 / sigma`, `1 / gamma`, and `1 / omega`.
 A run is rejected with `TimeStepTooLarge` if the model's fastest decay rate
 times the step exceeds 2, because RK4 damps too weakly beyond that and can
@@ -250,8 +291,10 @@ assert!(estimate.max_absolute_error < 1e-3);
 
 Every model has an `estimate_*_step_error` function. The estimate reruns the
 simulation with every step split in two and compares the two runs, so it
-costs about three times as much as one run. It measures the error from the
-step size only, not how well the model matches reality.
+costs about three times as much as one run. With adaptive settings it
+reruns with both tolerances divided by 32 instead. Either way it measures
+the error of the numerical integration only, not how well the model matches
+reality, and it is an estimate, not a bound.
 
 Every recorded observation is kept in memory (40 bytes each for SIR, 48 for
 SEIR). To use a small step without storing every step, record every N-th
