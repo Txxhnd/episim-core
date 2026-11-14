@@ -262,7 +262,7 @@ use episim_core::{SimulationError, SimulationSettings};
 
 // 16,000 steps of 0.01 days, recorded once per simulated day.
 let settings = SimulationSettings::new(160.0, 0.01)?.with_record_every(100)?;
-assert_eq!(settings.record_every(), 100);
+assert_eq!(settings.record_every(), Some(100));
 # Ok::<(), SimulationError>(())
 ```
 

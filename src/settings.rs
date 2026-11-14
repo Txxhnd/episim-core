@@ -11,14 +11,22 @@ const DEFAULT_MAX_STEPS: usize = 1_000_000;
 #[derive(Debug, Clone, PartialEq)]
 pub struct SimulationSettings {
     duration_days: f64,
-    step_days: f64,
     max_steps: usize,
-    record_every: usize,
+    fixed: FixedStep,
     transmission_schedule: Option<TransmissionSchedule>,
     vaccination_schedule: Option<VaccinationSchedule>,
+}
+
+/// How a fixed-step run advances and records.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct FixedStep {
+    /// Timestep in days.
+    pub(crate) step_days: f64,
+    /// Every this many steps one observation is recorded.
+    pub(crate) record_every: usize,
     /// Number of equal RK4 substeps each step is integrated in; 1 except in
     /// the refined run of a step-error estimate.
-    substeps: usize,
+    pub(crate) substeps: usize,
 }
 
 impl SimulationSettings {
@@ -41,12 +49,14 @@ impl SimulationSettings {
         }
         Ok(Self {
             duration_days,
-            step_days,
             max_steps: DEFAULT_MAX_STEPS,
-            record_every: 1,
+            fixed: FixedStep {
+                step_days,
+                record_every: 1,
+                substeps: 1,
+            },
             transmission_schedule: None,
             vaccination_schedule: None,
-            substeps: 1,
         })
     }
 
@@ -77,7 +87,10 @@ impl SimulationSettings {
             return Err(SimulationError::InvalidRecordInterval);
         }
         Ok(Self {
-            record_every: steps,
+            fixed: FixedStep {
+                record_every: steps,
+                ..self.fixed
+            },
             ..self
         })
     }
@@ -116,7 +129,7 @@ impl SimulationSettings {
         self,
         schedule: TransmissionSchedule,
     ) -> Result<Self, SimulationError> {
-        check_on_step_grid(schedule.changes(), self.step_days)?;
+        check_on_step_grid(schedule.changes(), self.fixed.step_days)?;
         Ok(Self {
             transmission_schedule: Some(schedule),
             ..self
@@ -159,7 +172,7 @@ impl SimulationSettings {
         self,
         schedule: VaccinationSchedule,
     ) -> Result<Self, SimulationError> {
-        check_on_step_grid(schedule.changes(), self.step_days)?;
+        check_on_step_grid(schedule.changes(), self.fixed.step_days)?;
         Ok(Self {
             vaccination_schedule: Some(schedule),
             ..self
@@ -198,7 +211,7 @@ impl SimulationSettings {
     /// `index * step` cannot move a step into the wrong segment.
     pub(crate) fn multiplier_for_step(&self, start_index: usize) -> f64 {
         self.transmission_schedule.as_ref().map_or(1.0, |schedule| {
-            value_for_step(schedule.changes(), self.step_days, start_index, 1.0)
+            value_for_step(schedule.changes(), self.fixed.step_days, start_index, 1.0)
         })
     }
 
@@ -206,7 +219,7 @@ impl SimulationSettings {
     /// matched by step index as in [`multiplier_for_step`](Self::multiplier_for_step).
     pub(crate) fn vaccination_rate_for_step(&self, start_index: usize) -> f64 {
         self.vaccination_schedule.as_ref().map_or(0.0, |schedule| {
-            value_for_step(schedule.changes(), self.step_days, start_index, 0.0)
+            value_for_step(schedule.changes(), self.fixed.step_days, start_index, 0.0)
         })
     }
 
@@ -264,14 +277,17 @@ impl SimulationSettings {
     /// twice as many integration steps.
     pub(crate) fn halved(&self) -> Self {
         Self {
-            substeps: self.substeps.saturating_mul(2),
+            fixed: FixedStep {
+                substeps: self.fixed.substeps.saturating_mul(2),
+                ..self.fixed
+            },
             ..self.clone()
         }
     }
 
-    /// Number of equal RK4 substeps each step is integrated in.
-    pub(crate) fn substeps(&self) -> usize {
-        self.substeps
+    /// The fixed step, recording interval and substeps of the run.
+    pub(crate) fn fixed(&self) -> FixedStep {
+        self.fixed
     }
 
     /// Total simulation duration in days.
@@ -279,9 +295,10 @@ impl SimulationSettings {
         self.duration_days
     }
 
-    /// Fixed integration timestep in days.
-    pub fn step_days(&self) -> f64 {
-        self.step_days
+    /// Fixed integration timestep in days. `None` for settings that do not
+    /// use a fixed step.
+    pub fn step_days(&self) -> Option<f64> {
+        Some(self.fixed.step_days)
     }
 
     /// Maximum number of integration steps a simulation may execute.
@@ -289,9 +306,10 @@ impl SimulationSettings {
         self.max_steps
     }
 
-    /// Number of integration steps between recorded observations.
-    pub fn record_every(&self) -> usize {
-        self.record_every
+    /// Number of integration steps between recorded observations. `None` for
+    /// settings that do not use a fixed step.
+    pub fn record_every(&self) -> Option<usize> {
+        Some(self.fixed.record_every)
     }
 }
 

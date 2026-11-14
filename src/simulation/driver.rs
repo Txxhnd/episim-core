@@ -1,6 +1,6 @@
 use crate::error::SimulationError;
 use crate::result::{Observation, SimulationDiagnostics};
-use crate::settings::SimulationSettings;
+use crate::settings::{FixedStep, SimulationSettings};
 use crate::solver::rk4::rk4_step;
 
 /// Largest accepted value of `|N(t) - N(0)| / N(0)`.
@@ -48,10 +48,12 @@ where
         state: to_state(state),
     };
     let duration = settings.duration_days();
-    let step = settings.step_days();
+    let FixedStep {
+        step_days: step,
+        record_every,
+        substeps,
+    } = settings.fixed();
     let required_steps = required_steps(&settings)?;
-    let record_every = settings.record_every();
-    let substeps = settings.substeps();
     // The initial state, every `record_every`-th step, and the final step.
     let capacity = required_steps
         .div_ceil(record_every)
@@ -123,7 +125,7 @@ where
 /// configurations that exceed the step limit or cannot advance the clock.
 fn required_steps(settings: &SimulationSettings) -> Result<usize, SimulationError> {
     let duration = settings.duration_days();
-    let step = settings.step_days();
+    let step = settings.fixed().step_days;
     // A whole number of steps often divides to just above that number
     // (2.7 / 0.3 is 9.000000000000002). Shaving a few ulps off before rounding
     // up keeps such a run from gaining a final step of rounding-error length.

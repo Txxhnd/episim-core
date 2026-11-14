@@ -96,7 +96,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     let population = M::population(&initial_state)?;
     // A duration shorter than the step is integrated in one shorter step.
     validation::stable_step(
-        settings.step_days().min(settings.duration_days()),
+        settings.fixed().step_days.min(settings.duration_days()),
         limiting_rate(model, &settings),
     )?;
     // Checked now so that an unusable R0 is reported before any integration.

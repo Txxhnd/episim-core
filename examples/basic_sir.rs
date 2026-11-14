@@ -14,7 +14,8 @@ fn main() -> Result<(), SimulationError> {
         infected: 10.0,
         recovered: 0.0,
     };
-    let settings = SimulationSettings::new(160.0, 0.25)?;
+    let step_days = 0.25;
+    let settings = SimulationSettings::new(160.0, step_days)?;
 
     let result = simulate_sir(parameters, initial_state, settings.clone())?;
     let metrics = result.metrics;
@@ -32,7 +33,7 @@ fn main() -> Result<(), SimulationError> {
     println!(
         "  duration = {} days, step = {} days",
         settings.duration_days(),
-        settings.step_days()
+        step_days
     );
     println!("Metrics");
     println!(

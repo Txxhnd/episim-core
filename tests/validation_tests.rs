@@ -4,7 +4,7 @@ use episim_core::{SimulationError, SimulationSettings};
 fn settings_accepts_positive_finite_duration_and_step() {
     let settings = SimulationSettings::new(10.0, 0.25).unwrap();
     assert_eq!(settings.duration_days(), 10.0);
-    assert_eq!(settings.step_days(), 0.25);
+    assert_eq!(settings.step_days(), Some(0.25));
 }
 
 #[test]
@@ -52,13 +52,13 @@ fn settings_accepts_explicit_positive_max_steps() {
         .unwrap();
     assert_eq!(settings.max_steps(), 5_000_000);
     assert_eq!(settings.duration_days(), 10.0);
-    assert_eq!(settings.step_days(), 0.25);
+    assert_eq!(settings.step_days(), Some(0.25));
 }
 
 #[test]
 fn settings_records_every_step_by_default() {
     let settings = SimulationSettings::new(10.0, 1.0).unwrap();
-    assert_eq!(settings.record_every(), 1);
+    assert_eq!(settings.record_every(), Some(1));
 }
 
 #[test]
@@ -78,8 +78,8 @@ fn settings_accepts_explicit_record_interval() {
         .unwrap()
         .with_record_every(4)
         .unwrap();
-    assert_eq!(settings.record_every(), 4);
+    assert_eq!(settings.record_every(), Some(4));
     assert_eq!(settings.max_steps(), 5_000_000);
     assert_eq!(settings.duration_days(), 10.0);
-    assert_eq!(settings.step_days(), 0.25);
+    assert_eq!(settings.step_days(), Some(0.25));
 }
