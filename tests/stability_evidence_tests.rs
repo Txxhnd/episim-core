@@ -642,33 +642,35 @@ macro_rules! vaccinated_row {
                 .with_vaccination_schedule($schedule.clone())
                 .unwrap()
         };
-        if let (Ok(run), Ok(reference)) = (
-            $simulate($parameters, $initial, with(1.0)),
-            $simulate($parameters, $initial, with(1.0 / 64.0)),
-        ) {
-            $evidence.accepted[$index] += 1;
-            let local = |state, start: f64, step: f64| {
-                let rate = VaccinationSchedule::new(&[(0.0, $schedule.rate_at(start))]).unwrap();
-                $simulate(
-                    $parameters,
-                    state,
-                    SimulationSettings::new(step, step / 64.0)
-                        .unwrap()
-                        .with_vaccination_schedule(rate)
-                        .unwrap(),
-                )
-                .map(|result| result.trajectory)
-            };
-            if scheduled_run_flagged(
-                &run.trajectory,
-                reference.trajectory.last().unwrap(),
-                $entries,
-                local,
-            ) {
-                $evidence.flagged.push(format!(
-                    "{} {:?} {:?} {:?} duration {}",
-                    $label, $parameters, $initial, $schedule, $duration
-                ));
+        // The fine run is made only for accepted coarse runs: most draws are
+        // rejected by the stability limit, and the fine run is the expensive part.
+        if let Ok(run) = $simulate($parameters, $initial, with(1.0)) {
+            if let Ok(reference) = $simulate($parameters, $initial, with(1.0 / 64.0)) {
+                $evidence.accepted[$index] += 1;
+                let local = |state, start: f64, step: f64| {
+                    let rate =
+                        VaccinationSchedule::new(&[(0.0, $schedule.rate_at(start))]).unwrap();
+                    $simulate(
+                        $parameters,
+                        state,
+                        SimulationSettings::new(step, step / 64.0)
+                            .unwrap()
+                            .with_vaccination_schedule(rate)
+                            .unwrap(),
+                    )
+                    .map(|result| result.trajectory)
+                };
+                if scheduled_run_flagged(
+                    &run.trajectory,
+                    reference.trajectory.last().unwrap(),
+                    $entries,
+                    local,
+                ) {
+                    $evidence.flagged.push(format!(
+                        "{} {:?} {:?} {:?} duration {}",
+                        $label, $parameters, $initial, $schedule, $duration
+                    ));
+                }
             }
         }
     }};
@@ -681,114 +683,167 @@ struct VaccinatedEvidence {
     flagged: Vec<String>,
 }
 
-/// As `gather`, for runs with a vaccination schedule. The configurations
-/// repeat `gather`'s draws (generators 42 and 7), and a third generator
-/// (seed 13) adds a two-change schedule: the first on a whole day from 0 to
-/// the end of the run, the second 1 to 40 days later, so both on the one-day
-/// and 1/64-day grids, with rates in `[0, 2)` per day. The stability limit
-/// must then hold with the largest vaccination rate added to the model's
-/// fastest rate. SIS has no immune compartment and rejects vaccination.
-fn gather_vaccinated(configurations: u32) -> VaccinatedEvidence {
+/// One random configuration for the vaccination evidence: the draws of
+/// `gather` from `generator` and `omega_generator`, and a two-change
+/// vaccination schedule from `schedule_generator`: the first change on a whole
+/// day from 0 to the end of the run, the second 1 to 40 days later, so both on
+/// the one-day and 1/64-day grids, with rates in `[0, 2)` per day.
+struct VaccinatedDraw {
+    beta: f64,
+    sigma: f64,
+    gamma: f64,
+    omega: f64,
+    duration: f64,
+    schedule: VaccinationSchedule,
+    sir0: SirState,
+    seir0: SeirState,
+}
+
+fn draw_vaccinated(
+    generator: &mut Generator,
+    omega_generator: &mut Generator,
+    schedule_generator: &mut Generator,
+) -> VaccinatedDraw {
+    let beta = generator.unit() * 2.1;
+    let sigma = (generator.unit() * 2.1).max(1e-3);
+    let gamma = (generator.unit() * 2.1).max(1e-3);
+    let mut duration = 2.0 + (generator.unit() * 40.0).floor();
+    if generator.unit() < 0.3 {
+        duration += generator.unit();
+    }
+    let (a, b, c, d) = (
+        generator.unit(),
+        generator.unit(),
+        generator.unit() * 0.2,
+        generator.unit(),
+    );
+    let omega = (omega_generator.unit() * 2.1).max(1e-3);
+    let first_change = (schedule_generator.unit() * duration).floor();
+    let second_change = first_change + 1.0 + (schedule_generator.unit() * 40.0).floor();
+    let schedule = VaccinationSchedule::new(&[
+        (first_change, schedule_generator.unit() * 2.0),
+        (second_change, schedule_generator.unit() * 2.0),
+    ])
+    .unwrap();
+
+    let total = a + b + c;
+    let sir0 = SirState {
+        susceptible: POPULATION * a / total,
+        infected: POPULATION * b / total,
+        recovered: POPULATION * c / total,
+    };
+    let total = a + b + c + d;
+    let seir0 = SeirState {
+        susceptible: POPULATION * a / total,
+        exposed: POPULATION * d / total,
+        infected: POPULATION * b / total,
+        recovered: POPULATION * c / total,
+    };
+    VaccinatedDraw {
+        beta,
+        sigma,
+        gamma,
+        omega,
+        duration,
+        schedule,
+        sir0,
+        seir0,
+    }
+}
+
+/// As `gather`, for runs with a vaccination schedule (see `draw_vaccinated`).
+/// The stability limit must then hold with the vaccination rate in force
+/// counted in the model's fastest rate. SIS has no immune compartment and
+/// rejects vaccination.
+///
+/// SIR, SEIR and SIRS repeat `gather`'s draws (generators 42 and 7, and 13 for
+/// the schedule), `configurations` of them. SEIRS sums four rates, so with a
+/// vaccination rate on top only about one draw in 200 is accepted; it gets its
+/// own `seirs_configurations` draws from generators 101, 103 and 107, so that
+/// enough of its runs are accepted without changing the other rows.
+fn gather_vaccinated(configurations: u32, seirs_configurations: u32) -> VaccinatedEvidence {
     let mut generator = Generator(42);
     let mut omega_generator = Generator(7);
     let mut schedule_generator = Generator(13);
     let mut evidence = VaccinatedEvidence::default();
     for _ in 0..configurations {
-        let beta = generator.unit() * 2.1;
-        let sigma = (generator.unit() * 2.1).max(1e-3);
-        let gamma = (generator.unit() * 2.1).max(1e-3);
-        let mut duration = 2.0 + (generator.unit() * 40.0).floor();
-        if generator.unit() < 0.3 {
-            duration += generator.unit();
-        }
-        let (a, b, c, d) = (
-            generator.unit(),
-            generator.unit(),
-            generator.unit() * 0.2,
-            generator.unit(),
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
         );
-        let omega = (omega_generator.unit() * 2.1).max(1e-3);
-        let first_change = (schedule_generator.unit() * duration).floor();
-        let second_change = first_change + 1.0 + (schedule_generator.unit() * 40.0).floor();
-        let schedule = VaccinationSchedule::new(&[
-            (first_change, schedule_generator.unit() * 2.0),
-            (second_change, schedule_generator.unit() * 2.0),
-        ])
-        .unwrap();
-
-        let total = a + b + c;
-        let sir0 = SirState {
-            susceptible: POPULATION * a / total,
-            infected: POPULATION * b / total,
-            recovered: POPULATION * c / total,
-        };
-        let total = a + b + c + d;
-        let seir0 = SeirState {
-            susceptible: POPULATION * a / total,
-            exposed: POPULATION * d / total,
-            infected: POPULATION * b / total,
-            recovered: POPULATION * c / total,
-        };
-
+        let (schedule, duration) = (&draw.schedule, draw.duration);
         let sir = SirParameters {
-            beta_per_day: beta,
-            gamma_per_day: gamma,
+            beta_per_day: draw.beta,
+            gamma_per_day: draw.gamma,
         };
         vaccinated_row!(
             evidence,
             0,
             "SIR",
             simulate_sir,
-            sir0,
+            draw.sir0,
             sir,
             schedule,
             duration,
             sir_entries
         );
         let seir = SeirParameters {
-            beta_per_day: beta,
-            sigma_per_day: sigma,
-            gamma_per_day: gamma,
+            beta_per_day: draw.beta,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
         };
         vaccinated_row!(
             evidence,
             1,
             "SEIR",
             simulate_seir,
-            seir0,
+            draw.seir0,
             seir,
             schedule,
             duration,
             seir_entries
         );
         let sirs = SirsParameters {
-            beta_per_day: beta,
-            gamma_per_day: gamma,
-            omega_per_day: omega,
+            beta_per_day: draw.beta,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
         };
         vaccinated_row!(
             evidence,
             2,
             "SIRS",
             simulate_sirs,
-            sir0,
+            draw.sir0,
             sirs,
             schedule,
             duration,
             sir_entries
         );
+    }
+
+    let mut generator = Generator(101);
+    let mut omega_generator = Generator(103);
+    let mut schedule_generator = Generator(107);
+    for _ in 0..seirs_configurations {
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
+        );
+        let (schedule, duration) = (&draw.schedule, draw.duration);
         let seirs = SeirsParameters {
-            beta_per_day: beta,
-            sigma_per_day: sigma,
-            gamma_per_day: gamma,
-            omega_per_day: omega,
+            beta_per_day: draw.beta,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
         };
         vaccinated_row!(
             evidence,
             3,
             "SEIRS",
             simulate_seirs,
-            seir0,
+            draw.seir0,
             seirs,
             schedule,
             duration,
@@ -801,7 +856,7 @@ fn gather_vaccinated(configurations: u32) -> VaccinatedEvidence {
 #[test]
 #[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
 fn stability_evidence_with_vaccination() {
-    let evidence = gather_vaccinated(250_000);
+    let evidence = gather_vaccinated(250_000, 2_000_000);
     let [sir, seir, sirs, seirs] = evidence.accepted;
     println!(
         "with vaccination: accepted SIR runs: {sir}, accepted SEIR runs: {seir}, \
