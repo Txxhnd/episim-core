@@ -406,6 +406,87 @@ release mode; repeat them with
 `cargo test --release --test stability_evidence_tests -- --ignored --nocapture`.
 The weekly "Stability evidence" workflow runs them.
 
+## Seasonal forcing
+
+A `SeasonalForcing` multiplies `beta` by
+`f(t) = 1 + a cos(2 pi (t - p) / P)`. Only the adaptive solver takes it:
+`with_seasonal_forcing` rejects fixed-step settings with
+`SeasonalForcingNeedsAdaptiveStep`.
+
+**Why adaptive only.** The design study (`design/027-seasonal-forcing.md`)
+ran the fixed-step evidence harness on forced runs at a one-day step,
+with the stability limit taking the largest multiplier `1 + a`. Of 337,447
+accepted runs, 14 were flagged (13 SIR, 1 SEIR). Every one had a period of
+3 to 22 days, so the multiplier changed too much within one step for RK4
+to follow it. A limit on rates alone cannot see that. The adaptive solver
+flagged none, because its error control shortens the step where the
+forcing changes quickly. Fixed-step forcing would need a second limit
+(for example a step of at most `P / 32`) and fresh evidence of its own.
+
+**Evaluation at each stage.** The derivative reads `f` at the time of each
+of the solver's stages. Read once per step instead, as a step schedule is,
+RK4 drops from fourth to first order, and the step-error estimate does not
+see the error. Read at each stage, the adaptive solver's step-error estimate
+tracked the true error to within 3% in the study (estimate over true error
+0.972 to 1.012, SIR and SIS, rtol 1e-4 to 1e-8). Without a forcing the
+factor is not evaluated at all, so unforced runs are unchanged.
+
+**Stability limit.** The step cap uses the largest transmission rate,
+`beta` times the largest scheduled multiplier times `1 + a`.
+
+**Evidence.** `adaptive_evidence_with_seasonal_forcing` in
+`tests/stability_evidence_tests.rs` draws 250,000 configurations of every
+model. Each has a random forcing: amplitude in `[0, 1)`, period from 2 to
+400 days, random peak day. Each is run adaptively at the default
+tolerances with one record a day and compared with the same run at rtol
+1e-12. The comparison flags any run in which an entry moves against the
+exact flow over a recorded day, or misses the reference by more than
+0.1 N:
+
+| Model | Completed | Flagged | Failed | Largest difference from the reference |
+|---|---|---|---|---|
+| SIR | 250,000 | 0 | 0 | 3.4e-6 N |
+| SEIR | 250,000 | 0 | 0 | 1.5e-6 N |
+| SIS | 250,000 | 0 | 0 | 6.4e-5 N |
+| SIRS | 250,000 | 0 | 0 | 5.5e-6 N |
+| SEIRS | 250,000 | 0 | 0 | 2.0e-6 N |
+
+The solver rejected 0.62% of its trial steps. The test takes about 21
+minutes in release mode on the advisor's dual-core laptop.
+
+### Sensitive regimes
+
+Strongly forced models whose susceptibles are replenished, by births or by
+waning immunity, can settle into cycles longer than the forcing's period,
+or into irregular ones. The design study ran a measles-like SEIR with
+births and deaths for 50 years (`beta = 3.4`, `sigma = 1/8`, `gamma = 1/5`,
+`mu = 1/(50 years)`, N = 10^6, period 365 days):
+
+- At amplitude 0.1 the yearly peaks alternated: a two-year cycle.
+- From amplitude 0.2 the yearly peaks no longer repeated.
+- From amplitude 0.4 the step-error estimate no longer shrank as the
+  tolerance was tightened (it reached 2.8e-5 N at rtol 1e-10 and amplitude
+  0.8). Runs at a tolerance and at a tolerance 32 times tighter drift
+  apart over the years, so the later years of a single trajectory cannot
+  be made precise by tightening the tolerance.
+- In the troughs the infected fell to 1e-25 N, about 1e-19 people.
+
+A forced SEIRS without births settled into a yearly cycle at every
+amplitude up to 0.9.
+
+These measurements show irregular behaviour. They do not establish that
+every such trajectory is chaotic. In practice:
+
+- After a few cycles, read the pattern of the peaks (the cycle length, the
+  range of peak sizes), not the date or size of a given peak.
+- Compare a run with one at a tighter tolerance. When the step-error
+  estimate does not fall as the tolerance is tightened, the trajectory is
+  sensitive to small changes, and its later years are not reliable.
+- Troughs below one person are an artefact of the continuous model. It
+  keeps a fraction of a person infected and lets the infection grow back
+  from it, where a real population would have lost the infection. The
+  library does not model this fade-out.
+
 ## Estimating the step error
 
 Halving the step divides RK4's error by about 16. The difference between a

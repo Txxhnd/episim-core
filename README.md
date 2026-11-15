@@ -215,6 +215,41 @@ in SEIR and SEIRS. SIS has no `mu_per_day`; use `gamma + mu` as its recovery
 rate. See
 [Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md).
 
+### Seasonal forcing
+
+A `SeasonalForcing` multiplies the transmission rate by
+`1 + amplitude * cos(2 pi (t - peak_day) / period_days)`, the standard way
+to model the yearly waves of an endemic infection. It needs the adaptive
+solver.
+
+```rust
+use episim_core::{
+    SeasonalForcing, SimulationError, SimulationSettings, SirsParameters, SirState, simulate_sirs,
+};
+
+let parameters = SirsParameters {
+    beta_per_day: 0.5,
+    gamma_per_day: 0.1,
+    omega_per_day: 1.0 / 365.0,
+    mu_per_day: 0.0,
+};
+let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+// Transmission 30% above average on day 15 of each year, 30% below in summer.
+let winter = SeasonalForcing::new(0.3, 365.0, 15.0)?;
+let settings = SimulationSettings::adaptive(10.0 * 365.0, 1.0)?.with_seasonal_forcing(winter)?;
+
+let result = simulate_sirs(parameters, initial_state, settings)?;
+// A forced model has no equilibrium, so there is no endemic prevalence.
+assert!(result.metrics.endemic_prevalence.is_none());
+# Ok::<(), SimulationError>(())
+```
+
+Strongly forced models whose susceptibles are replenished (by births or
+waning immunity) can settle into multi-year or irregular cycles. Read the
+pattern of the peaks rather than the date or size of a given peak after a
+few cycles, and compare a run with one at a tighter tolerance; see
+[Numerical methods](https://github.com/Txxhnd/episim-core/blob/master/docs/numerical_methods.md).
+
 ## What a simulation returns
 
 `SimulationResult` has three public fields.
@@ -261,7 +296,8 @@ All models assume:
    at the rate `mu_per_day`, 0 by default.
 2. Homogeneous mixing.
 3. Parameters that stay constant for the whole simulation, except that a
-   transmission schedule can change the transmission rate on given days.
+   transmission schedule can change the transmission rate on given days and
+   a seasonal forcing can vary it smoothly.
 4. Permanent immunity after recovery in SIR and SEIR, immunity that wanes
    in SIRS and SEIRS, and none in SIS.
 5. Transmission only from the infected compartment.
@@ -276,8 +312,9 @@ is not the clinical incubation period.
 
 The library contains the SIR, SEIR, SIS, SIRS and SEIRS models and two
 solvers. It has no command-line interface, serialization, stochastic or
-agent-based models, age structure, smoothly varying parameters such as
-seasonality, parameter fitting, or estimation of `Rt` from case data.
+agent-based models, age structure, parameter fitting, or estimation of `Rt`
+from case data. Only the transmission rate can vary smoothly, by a seasonal
+forcing, and only with the adaptive solver.
 Interventions are modelled only as step changes in the transmission rate
 and in a vaccination rate that moves susceptibles to the recovered
 compartment; there is no separate vaccinated compartment, no vaccine

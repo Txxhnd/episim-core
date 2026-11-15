@@ -118,6 +118,10 @@ for the adaptive solver.
 Version 0.4 adds the field `mu_per_day` to `SirParameters`,
 `SeirParameters`, `SirsParameters` and `SeirsParameters`, so code that builds
 them must set it; `0.0` keeps the results of 0.3.
+Version 0.4 also adds `SeasonalForcing`, attached with the fallible
+`SimulationSettings::with_seasonal_forcing`, which accepts adaptive settings
+only, and the error variant `SeasonalForcingNeedsAdaptiveStep`. Nothing
+existing changes.
 `SimulationError` is marked `#[non_exhaustive]`: it may gain variants, so
 the compiler requires a wildcard arm when you match on it.
 `EpidemicMetrics` is `#[non_exhaustive]` too: it may gain fields, so code

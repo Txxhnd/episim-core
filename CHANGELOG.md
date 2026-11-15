@@ -17,6 +17,26 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   counts deaths as well as waning.
 - Stability evidence for births and deaths: one more ignored test of
   250,000 draws. No run is flagged.
+- Seasonal forcing of the transmission rate: `SeasonalForcing` (amplitude
+  in `[0, 1]`, period, peak day) multiplies `beta` by
+  `1 + amplitude * cos(2 pi (t - peak_day) / period_days)`, together with
+  any transmission schedule. Attached with the fallible
+  `SimulationSettings::with_seasonal_forcing`, for adaptive settings only;
+  fixed-step settings return the new error
+  `SimulationError::SeasonalForcingNeedsAdaptiveStep`. Invalid inputs
+  return `InvalidParameter` with the field's name. The solver evaluates the
+  forcing at each stage's time, and the stability limit takes the largest
+  multiplier, `1 + amplitude`. Under forcing with an amplitude above 0,
+  `final_size_fraction` and `endemic_prevalence` are `None`;
+  `basic_reproduction_number` and `herd_immunity_threshold` keep their
+  baseline (time-averaged) values. An amplitude of 0 gives exactly the
+  unforced result. The docs describe sensitive, irregular regimes of
+  strongly forced models.
+- Stability evidence for seasonal forcing, adaptive only: one more ignored
+  test of 250,000 draws for each of the five models. No run is flagged or fails; the largest
+  difference from a run at rtol 1e-12 is 6.4e-5 N (SIS).
+- `tests/snapshot_tests.rs`: an ignored test that prints a fixed set of runs
+  as bit patterns, to prove that a change leaves results unchanged.
 
 ### Changed
 

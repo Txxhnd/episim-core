@@ -201,6 +201,41 @@ The effective reproduction number under a schedule is
 `m(t) * R0 * S / N`. Multiply the value of `effective_reproduction_number`
 by `TransmissionSchedule::multiplier_at(t)`.
 
+## Seasonal forcing
+
+A `SeasonalForcing` multiplies `beta` by a smooth seasonal factor:
+
+```text
+beta(t) = beta * m(t) * f(t),    f(t) = 1 + a * cos(2 pi (t - p) / P)
+```
+
+with the amplitude `a` in `[0, 1]`, the period `P` in days and the peak day
+`p`. `m(t)` is the transmission schedule's multiplier, 1 without one: the
+two multiply. Transmission is highest on day `p` and every `P` days after
+it, at `(1 + a)` times `beta`, and lowest half a period later, at `(1 - a)`
+times; with `a = 1` it reaches 0 once a period. `f` averages 1 over a
+period, so `beta` is the time-averaged rate. With `a = 0` the run is
+exactly the unforced one, bit for bit.
+
+Seasonal forcing needs the adaptive solver
+(`SimulationSettings::with_seasonal_forcing` rejects fixed-step settings
+with `SeasonalForcingNeedsAdaptiveStep`); see
+[Numerical methods](numerical_methods.md#seasonal-forcing).
+
+The metrics follow these rules under forcing with `a > 0`:
+
+| Metric | Under seasonal forcing |
+|---|---|
+| `basic_reproduction_number` | The value for `beta`, the time average of the forced rate. |
+| `herd_immunity_threshold` | `1 - 1/R0` from that average. It is not a guarantee of control throughout the seasonal cycle: near the peak of the season the reproduction number is up to `1 + a` times higher. |
+| `final_size_fraction` | `None`. The final size equation assumes a constant `beta`. |
+| `endemic_prevalence` | `None`. A forced model has no equilibrium: the infected keep oscillating. In the design study, a SIRS model whose unforced prevalence is 0.0727 ranged from 0.0003 to 0.354 at `a = 0.9`, with a mean of 0.061. |
+| peak, cumulative infections, incidence | Read from the trajectory as before. |
+
+The effective reproduction number on day `t` under forcing is
+`f(t) * m(t) * R0 * S / N`: multiply `effective_reproduction_number` by
+`SeasonalForcing::multiplier_at(t)` (and by the schedule's multiplier).
+
 ## Vaccination
 
 A `VaccinationSchedule` adds a flow from the susceptible to the recovered
