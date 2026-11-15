@@ -119,7 +119,8 @@ for the adaptive solver.
 the compiler requires a wildcard arm when you match on it.
 `EpidemicMetrics` is `#[non_exhaustive]` too: it may gain fields, so code
 outside the crate reads its fields but cannot build one with a struct
-literal. Metrics that only some models define, such as
+literal. `SimulationDiagnostics` is `#[non_exhaustive]` from version 0.3,
+for the same reason. Metrics that only some models define, such as
 `herd_immunity_threshold`, `final_size_fraction` and `endemic_prevalence`,
 are `Option<f64>`.
 

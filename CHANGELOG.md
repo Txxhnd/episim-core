@@ -44,7 +44,9 @@ Fixed-step runs without vaccination give the same results as 0.2.1.
   return `Option<f64>` and `Option<usize>`. They are `Some` for fixed-step
   settings.
 - **Breaking:** `SimulationDiagnostics` has a new field, `rejected_steps`,
-  always 0 for fixed-step runs. Code that builds the struct must set it.
+  always 0 for fixed-step runs, and is now `#[non_exhaustive]`. Code outside
+  the crate can read its fields but can no longer build one with a struct
+  literal, so later diagnostics will not be breaking changes.
   `steps_executed` counts accepted steps, as before.
 - The `estimate_*_step_error` functions accept adaptive settings: they
   rerun with both tolerances divided by 32 and report the largest

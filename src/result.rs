@@ -15,7 +15,12 @@ pub struct Observation<S> {
 }
 
 /// Numerical health indicators collected over a whole simulation.
+///
+/// The struct is `#[non_exhaustive]`, so diagnostics can be added without
+/// breaking code that reads it; it cannot be built with a struct literal
+/// outside this crate.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct SimulationDiagnostics {
     /// Number of accepted integration steps.
     pub steps_executed: usize,
