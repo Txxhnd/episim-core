@@ -18,7 +18,9 @@ tracks expected counts, not whole individuals.
 
 ## Shared assumptions
 
-1. The population is closed: no births, deaths, or migration.
+1. The population has a constant size: there is no migration, and births
+   equal deaths at the rate `mu_per_day`, which is 0 by default (see
+   [Births and deaths](#births-and-deaths)).
 2. Individuals mix homogeneously.
 3. Parameters are constant over the simulation, except that a transmission
    schedule can change the transmission rate on given days (see
@@ -231,6 +233,54 @@ The metrics follow these rules under vaccination:
 | `endemic_prevalence` | Computed with the rate `nu` in force at the end of the run (and `R0` scaled by the transmission multiplier, as above). With `s = 1 / R0`, the equilibrium `S* = N s` and the balance `omega R* = gamma I* + nu S*` give `I*/N = ((1 - s) omega - nu s) / (omega + gamma)` for SIRS and `I*/N = (1 - s - (nu/omega) s) / (1 + gamma/sigma + gamma/omega)` for SEIRS. When that is not positive, vaccination and waning keep the infection below replacement and the prevalence is 0. |
 | peak, cumulative infections, incidence | Read from the trajectory as before; vaccination lowers them. |
 
+## Births and deaths
+
+SIR, SEIR, SIRS and SEIRS take a per-capita rate `mu_per_day` for both
+births and deaths; 0, the value for a closed population, turns it off.
+Births enter the susceptible compartment and every compartment loses `mu`
+times its size:
+
+```text
+dS/dt = ... + mu * (N - S)
+dX/dt = ... - mu * X        for every other compartment X
+```
+
+The population stays `N`, so the conservation check is unchanged. A birth is
+not an infection and does not add to the cumulative infections `C`.
+
+Deaths shorten the time a person spends exposed or infected, so `R0` and
+everything derived from it (the herd-immunity threshold, the effective
+reproduction number) change:
+
+| Model | `R0` |
+|---|---|
+| SIR, SIRS | `beta / (gamma + mu)` |
+| SEIR, SEIRS | `beta * sigma / ((sigma + mu) * (gamma + mu))` |
+
+New susceptibles keep arriving, so with `R0 > 1` the infection does not
+burn out. `final_size_fraction` is `None` when `mu > 0`, and
+`endemic_prevalence` is reported for SIR and SEIR too. With `s = 1 / R0`,
+`L = omega + mu` (`L = mu` in SIR and SEIR) and `nu` the vaccination rate in
+force at the end of the run:
+
+| Model | Endemic `I*/N` |
+|---|---|
+| SIR, SIRS | `((1 - s) L - nu s) / (L + gamma)` |
+| SEIR, SEIRS | `(1 - s - (nu / L) s) / (1 + (gamma + mu) / sigma + gamma / L)` |
+
+They follow from `S* = N s`, `sigma E* = (gamma + mu) I*` and the recovered
+balance `L R* = gamma I* + nu S*`. When the value is not positive the
+infection dies out and the prevalence is 0. With `mu = 0` these are the
+formulas of the sections above, and every result is the same as without the
+parameter.
+
+SIS has no `mu_per_day`. A death of an infected person replaced by a
+susceptible birth is a recovery, so SIS with births and deaths is SIS with
+`gamma + mu` in place of `gamma`.
+
+Births and deaths share one rate. A growing or shrinking population and
+deaths caused by the disease are not modelled.
+
 ## Initial state
 
 Every compartment must be finite and non-negative. Their sum `N` must be
@@ -250,7 +300,7 @@ case data.
 
 | Metric | Definition |
 |---|---|
-| `basic_reproduction_number` | `R0 = beta / gamma`, for every model. The theoretical number of secondary infections from one case in a fully susceptible population. |
+| `basic_reproduction_number` | `R0 = beta / gamma`, for every model; with births and deaths see [Births and deaths](#births-and-deaths). The theoretical number of secondary infections from one case in a fully susceptible population. |
 | `herd_immunity_threshold` | `1 - 1/R0`, or 0 when `R0 <= 1`: the fraction of the population that must be immune for the infected to decline. An `Option`, `Some` for SIR, SEIR, SIRS and SEIRS. |
 | `peak_infectious` | The largest `I` among the recorded observations. |
 | `peak_infectious_time_days` | The time of the earliest recorded observation within `64 * f64::EPSILON * max(N0, 1)` individuals of that peak. If `I` never rises above its initial value by more than that, this is day zero. The tolerance matters only where `I` levels off at its peak; there roundoff alone would decide which observation is largest. |

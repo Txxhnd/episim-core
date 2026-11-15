@@ -78,8 +78,8 @@ impl SeirsParameters {
 /// solver that chooses its own steps.
 ///
 /// The model is SEIR with waning immunity: recovered individuals become
-/// susceptible again at rate `omega`. It assumes a closed, homogeneously
-/// mixing population with constant parameters. Transmission is
+/// susceptible again at rate `omega`. It assumes a homogeneously
+/// mixing population of constant size with constant parameters. Transmission is
 /// frequency-dependent, with `N` fixed at the initial total population:
 ///
 /// ```text
@@ -88,6 +88,11 @@ impl SeirsParameters {
 /// dI/dt =  sigma * E - gamma * I
 /// dR/dt =  gamma * I - omega * R
 /// ```
+///
+/// With `mu_per_day > 0`, births enter `S` at `mu * N` and every compartment
+/// loses `mu` times its size per day, so `N` stays constant. Then
+/// `R0 = beta * sigma / ((sigma + mu) * (gamma + mu))`, and the endemic equilibrium counts deaths as
+/// well as waning.
 ///
 /// With `R0 > 1` and `omega > 0` the epidemic does not end: after damped
 /// waves it settles at an endemic equilibrium, whose infected fraction is

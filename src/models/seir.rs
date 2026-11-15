@@ -100,7 +100,7 @@ impl SeirState {
 /// integrator, or, for [`SimulationSettings::adaptive`] settings, with a
 /// solver that chooses its own steps.
 ///
-/// The model assumes a closed, homogeneously mixing population with constant
+/// The model assumes a homogeneously mixing population of constant size with constant
 /// parameters and permanent immunity. Only the infected compartment
 /// transmits; the exposed compartment is a latent, non-infectious stage.
 /// Transmission is frequency-dependent, with `N` fixed at the initial total
@@ -112,6 +112,12 @@ impl SeirState {
 /// dI/dt =  sigma * E - gamma * I
 /// dR/dt =  gamma * I
 /// ```
+///
+/// With `mu_per_day > 0`, births enter `S` at `mu * N` and every compartment
+/// loses `mu` times its size per day, so `N` stays constant. Then
+/// `R0 = beta * sigma / ((sigma + mu) * (gamma + mu))`, the infection does not burn out, so
+/// `final_size_fraction` is `None`, and the infected fraction of the
+/// endemic equilibrium is reported as `endemic_prevalence`.
 ///
 /// The returned trajectory starts at day zero, holds one observation per
 /// integration step (per recording interval for adaptive settings), and ends

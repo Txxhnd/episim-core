@@ -4,6 +4,29 @@ All notable changes to this project are recorded in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- Births and deaths at one rate, `mu_per_day`, for SIR, SEIR, SIRS and
+  SEIRS. Births enter the susceptible compartment and every compartment
+  loses `mu_per_day` times its size, so the population stays constant.
+  `R0` becomes `beta / (gamma + mu)`, times `sigma / (sigma + mu)` in SEIR
+  and SEIRS. With `mu_per_day > 0`, SIR and SEIR report `endemic_prevalence`
+  and no `final_size_fraction`, and the endemic prevalence of SIRS and SEIRS
+  counts deaths as well as waning.
+- Stability evidence for births and deaths: one more ignored test of
+  250,000 draws. No run is flagged.
+
+### Changed
+
+- **Breaking:** `SirParameters`, `SeirParameters`, `SirsParameters` and
+  `SeirsParameters` have a new field, `mu_per_day`. Code that builds them
+  must set it; `0.0` gives the results of 0.3.0.
+- With `mu_per_day > 0` the stability limit counts `mu` in every outflow,
+  and SIR and SEIR use the limits of SIRS and SEIRS. Runs with
+  `mu_per_day` at 0 are unchanged.
+
 ## [0.3.0] - 2026-11-15
 
 The first release on crates.io. Vaccination schedules and an opt-in

@@ -202,6 +202,23 @@ compartment, so it is neither sign-checked nor summed into `N(t)`.
   runs, none flagged. With `nu` it flagged the one SIRS run; with `1.5 * nu`
   it flags none but accepts only 4,865 SIRS runs. Runs without vaccination
   keep the limits and counts above.
+- **With births and deaths** (`mu_per_day > 0`), every compartment's outflow
+  counts `mu`, and SIR and SEIR take the limits of SIRS and SEIRS, because
+  their recovered then return to the susceptible pool, through death and
+  birth, as they do under waning. The fastest rates are
+  `beta + gamma + 2 mu` for SIR, `beta + sigma + gamma + 3 mu` for SEIR,
+  `beta + gamma + omega + 2 mu` for SIRS and
+  `beta + sigma + gamma + omega + 3 mu` for SEIRS. The ignored test
+  `stability_evidence_with_births_and_deaths` draws `mu` on top of the same
+  configurations, half the draws in `[0, 2.1)` per day and half in
+  `[0, 0.01)`, for every model but SIS, which has no `mu`; SEIRS takes
+  2,000,000 draws of its own. It accepts 64,815 SIR, 19,006 SEIR, 19,753 SIRS
+  and 35,129 SEIRS runs, none flagged. With the closed-population formulas of
+  SIR and SEIR and `mu` only added to `gamma` and `sigma`, it accepted
+  166,562 SIR and 63,756 SEIR runs and flagged 939 of them. With `mu = 0`
+  every model keeps the limits and counts above, so SIR's and SEIR's limits
+  jump when `mu` becomes positive, as they do between SIR and SIRS with
+  `omega = 0`.
 - **Inaccuracy is not detected.** The limit is a stability guard, not an
   accuracy target. At the limit a run still has large errors: with
   `gamma * step = 2` the infected compartment falls to 33% per step where

@@ -14,7 +14,9 @@ use crate::result::Observation;
 #[non_exhaustive]
 pub struct EpidemicMetrics {
     /// Theoretical basic reproduction number `R0 = beta / gamma`
-    /// (dimensionless) for a fully susceptible population.
+    /// (dimensionless) for a fully susceptible population. With births and
+    /// deaths at `mu` it is `beta / (gamma + mu)`, times
+    /// `sigma / (sigma + mu)` in the models with an exposed compartment.
     pub basic_reproduction_number: f64,
     /// Fraction of the population that must be immune for the infected to
     /// decline: `1 - 1/R0`, or 0 when `R0 <= 1`. `Some` for SIR, SEIR,

@@ -183,6 +183,38 @@ cargo run --example outbreak_curve > outbreak.csv
 cargo run --example r0_sweep
 ```
 
+### Births and deaths
+
+SIR, SEIR, SIRS and SEIRS take `mu_per_day`, one per-capita rate for births
+and deaths. Births enter the susceptible compartment and every compartment
+loses `mu_per_day` times its size, so the population stays constant. Set it
+to `0.0` for a closed population.
+
+```rust
+use episim_core::{SimulationError, SimulationSettings, SirParameters, SirState, simulate_sir};
+
+let parameters = SirParameters {
+    beta_per_day: 0.5,
+    gamma_per_day: 0.1,
+    // A life expectancy of 70 years.
+    mu_per_day: 1.0 / (70.0 * 365.0),
+};
+let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+let settings = SimulationSettings::new(365.0, 0.25)?;
+
+let result = simulate_sir(parameters, initial_state, settings)?;
+// New susceptibles keep arriving, so the infection persists: the metrics
+// report an endemic level and no final size.
+assert!(result.metrics.endemic_prevalence.is_some());
+assert!(result.metrics.final_size_fraction.is_none());
+# Ok::<(), SimulationError>(())
+```
+
+`R0` then counts deaths: `beta / (gamma + mu)`, times `sigma / (sigma + mu)`
+in SEIR and SEIRS. SIS has no `mu_per_day`; use `gamma + mu` as its recovery
+rate. See
+[Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md).
+
 ## What a simulation returns
 
 `SimulationResult` has three public fields.
@@ -190,7 +222,7 @@ cargo run --example r0_sweep
 | Field | Contents |
 |---|---|
 | `trajectory` | One `Observation` (time in days, cumulative infections since day zero, and the model state) for day zero and for every recorded integration step: every step by default, or every N-th step with `SimulationSettings::with_record_every`. The last one is always the final state, exactly at the requested duration. |
-| `metrics` | Basic reproduction number `R0 = beta / gamma`; peak infectious population and the day it is first reached; new infections since the start, `C(T)`, and that number per head of the initial population. Metrics that only some models define are `Option`s: the herd-immunity threshold `1 - 1/R0` (not SIS), the final size, the fraction infected by the end of the epidemic (SIR and SEIR without a varying schedule), and `endemic_prevalence`, the fraction infected at the endemic equilibrium (SIS, SIRS and SEIRS). |
+| `metrics` | Basic reproduction number `R0 = beta / gamma` (with births and deaths, `mu` is counted too); peak infectious population and the day it is first reached; new infections since the start, `C(T)`, and that number per head of the initial population. Metrics that only some models define are `Option`s: the herd-immunity threshold `1 - 1/R0` (not SIS), the final size, the fraction infected by the end of the epidemic (SIR and SEIR without a varying schedule), and `endemic_prevalence`, the fraction infected at the endemic equilibrium (SIS, SIRS and SEIRS). |
 | `diagnostics` | Steps executed, the largest absolute and relative population drift, and how many recorded values were negative within roundoff tolerance. |
 
 Peak metrics are read from the recorded observations, so their time
@@ -225,7 +257,8 @@ public-health agencies estimate from surveillance.
 
 All models assume:
 
-1. A closed population: no births, deaths, or migration.
+1. A population of constant size: no migration, and births equal to deaths
+   at the rate `mu_per_day`, 0 by default.
 2. Homogeneous mixing.
 3. Parameters that stay constant for the whole simulation, except that a
    transmission schedule can change the transmission rate on given days.
@@ -248,7 +281,9 @@ seasonality, parameter fitting, or estimation of `Rt` from case data.
 Interventions are modelled only as step changes in the transmission rate
 and in a vaccination rate that moves susceptibles to the recovered
 compartment; there is no separate vaccinated compartment, no vaccine
-efficacy below 100%, and no fixed number of doses per day.
+efficacy below 100%, and no fixed number of doses per day. Births and deaths
+share one rate, so the population cannot grow or shrink, and there are no
+deaths caused by the disease.
 
 There are two solvers. `SimulationSettings::new` selects the default, RK4
 with a fixed step and no error control. `SimulationSettings::adaptive`
