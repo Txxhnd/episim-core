@@ -135,6 +135,95 @@ impl VaccinationSchedule {
     }
 }
 
+/// A seasonal multiplier on the transmission rate `beta`,
+/// `m(t) = 1 + amplitude * cos(2 pi (t - peak_day) / period_days)`, for
+/// infections whose transmission rises and falls with the seasons.
+///
+/// Transmission is highest on `peak_day` and again every `period_days`
+/// after it, at `1 + amplitude` times `beta`, and lowest half a period
+/// later, at `1 - amplitude` times. With an amplitude of 1 it reaches 0
+/// once a period. The multiplier averages 1 over a period, so `beta` is the
+/// time-averaged transmission rate. With a transmission schedule, the two
+/// multipliers multiply. Attach it with
+/// [`SimulationSettings::with_seasonal_forcing`](crate::SimulationSettings::with_seasonal_forcing),
+/// to adaptive settings only.
+///
+/// # Examples
+///
+/// ```
+/// use episim_core::SeasonalForcing;
+///
+/// // Transmission 30% above average on day 15 of each year.
+/// let winter = SeasonalForcing::new(0.3, 365.0, 15.0)?;
+/// assert_eq!(winter.multiplier_at(15.0), 1.3);
+/// assert_eq!(winter.multiplier_at(380.0), 1.3);
+/// assert!((winter.multiplier_at(15.0 + 182.5) - 0.7).abs() < 1e-15);
+/// # Ok::<(), episim_core::SimulationError>(())
+/// ```
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SeasonalForcing {
+    amplitude: f64,
+    period_days: f64,
+    peak_day: f64,
+}
+
+impl SeasonalForcing {
+    /// Creates a forcing with the given amplitude, period in days, and day
+    /// of the highest transmission.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::InvalidParameter`] with `name`
+    /// `"amplitude"` unless the amplitude is in `[0, 1]` (1 included: a
+    /// larger one would make transmission negative), `"period_days"` unless
+    /// the period is finite and greater than zero, and `"peak_day"` unless
+    /// the peak day is finite. The peak day may be negative.
+    pub fn new(amplitude: f64, period_days: f64, peak_day: f64) -> Result<Self, SimulationError> {
+        if !(0.0..=1.0).contains(&amplitude) {
+            return Err(SimulationError::InvalidParameter { name: "amplitude" });
+        }
+        if !(period_days.is_finite() && period_days > 0.0) {
+            return Err(SimulationError::InvalidParameter {
+                name: "period_days",
+            });
+        }
+        if !peak_day.is_finite() {
+            return Err(SimulationError::InvalidParameter { name: "peak_day" });
+        }
+        Ok(Self {
+            amplitude,
+            period_days,
+            peak_day,
+        })
+    }
+
+    /// The amplitude, in `[0, 1]`.
+    pub fn amplitude(&self) -> f64 {
+        self.amplitude
+    }
+
+    /// The period in days.
+    pub fn period_days(&self) -> f64 {
+        self.period_days
+    }
+
+    /// The day of the highest transmission.
+    pub fn peak_day(&self) -> f64 {
+        self.peak_day
+    }
+
+    /// The multiplier on `day`. With an amplitude of 0 it is exactly 1.
+    pub fn multiplier_at(&self, day: f64) -> f64 {
+        1.0 + self.amplitude
+            * (std::f64::consts::TAU * (day - self.peak_day) / self.period_days).cos()
+    }
+
+    /// The largest multiplier at any time, `1 + amplitude`.
+    pub(crate) fn largest_multiplier(&self) -> f64 {
+        1.0 + self.amplitude
+    }
+}
+
 /// The value of the latest change on or before `day`, within four ulps of the
 /// change day, or `default` before the first change.
 fn value_at(changes: &[(f64, f64)], day: f64, default: f64) -> f64 {

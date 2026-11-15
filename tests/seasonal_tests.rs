@@ -270,11 +270,19 @@ fn forcing_composes_with_a_transmission_schedule() {
         .fold(0.0, f64::max);
     assert!(largest < 1e-3, "{largest} people");
     // The lockdown is applied: the forced run with it differs from the one
-    // without it.
+    // without it by far more than the two tolerances differ. (Not at the
+    // peak, which comes before day 30 here, and by little: the epidemic is
+    // nearly over when the lockdown starts.)
     let without = simulate_sir(SIR, SIR0, forced(tight(365.0, 1e-8), forcing(0.3))).unwrap();
+    let effect = coarse
+        .trajectory
+        .iter()
+        .zip(&without.trajectory)
+        .map(|(a, b)| (a.state.infected - b.state.infected).abs())
+        .fold(0.0, f64::max);
     assert!(
-        (without.metrics.peak_infectious - coarse.metrics.peak_infectious).abs() > 1.0,
-        "lockdown had no effect"
+        effect > 100.0 * largest,
+        "lockdown effect {effect} people, tolerance difference {largest}"
     );
 }
 

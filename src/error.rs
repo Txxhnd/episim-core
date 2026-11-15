@@ -77,6 +77,10 @@ pub enum SimulationError {
     /// A vaccination schedule was given to a model without an immune
     /// compartment (SIS).
     VaccinationWithoutImmunity,
+    /// Seasonal forcing was attached to fixed-step settings; it needs
+    /// [`SimulationSettings::adaptive`](crate::SimulationSettings::adaptive)
+    /// settings.
+    SeasonalForcingNeedsAdaptiveStep,
 }
 
 impl fmt::Display for SimulationError {
@@ -138,6 +142,9 @@ impl fmt::Display for SimulationError {
             Self::AllocationFailure => f.write_str("failed to reserve memory for the trajectory"),
             Self::VaccinationWithoutImmunity => {
                 f.write_str("vaccination needs a model with an immune compartment; SIS has none")
+            }
+            Self::SeasonalForcingNeedsAdaptiveStep => {
+                f.write_str("seasonal forcing needs adaptive settings, not a fixed timestep")
             }
         }
     }

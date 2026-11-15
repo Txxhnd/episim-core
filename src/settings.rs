@@ -1,5 +1,5 @@
 use crate::error::SimulationError;
-use crate::schedule::{TransmissionSchedule, VaccinationSchedule};
+use crate::schedule::{SeasonalForcing, TransmissionSchedule, VaccinationSchedule};
 
 const DEFAULT_MAX_STEPS: usize = 1_000_000;
 
@@ -20,6 +20,7 @@ pub struct SimulationSettings {
     stepping: Stepping,
     transmission_schedule: Option<TransmissionSchedule>,
     vaccination_schedule: Option<VaccinationSchedule>,
+    seasonal_forcing: Option<SeasonalForcing>,
 }
 
 /// How a fixed-step run advances and records.
@@ -90,6 +91,7 @@ impl SimulationSettings {
             }),
             transmission_schedule: None,
             vaccination_schedule: None,
+            seasonal_forcing: None,
         })
     }
 
@@ -151,6 +153,7 @@ impl SimulationSettings {
             }),
             transmission_schedule: None,
             vaccination_schedule: None,
+            seasonal_forcing: None,
         })
     }
 
@@ -340,6 +343,63 @@ impl SimulationSettings {
             vaccination_schedule: Some(schedule),
             ..self
         })
+    }
+
+    /// Multiplies the transmission rate by `forcing` at every moment of the
+    /// run: the solver evaluates it at the time of each of its stages. With a
+    /// transmission schedule, the two multipliers multiply.
+    ///
+    /// The stability limit takes the largest multiplier, `1 + amplitude`
+    /// times the largest scheduled one, so the solver's steps stay as short
+    /// as at the peak of the season.
+    ///
+    /// Under forcing the run reports no `final_size_fraction` and no
+    /// `endemic_prevalence`: the final size equation assumes a constant
+    /// transmission rate, and a forced model has no equilibrium.
+    /// `basic_reproduction_number` and `herd_immunity_threshold` keep their
+    /// baseline values, which are the time averages; the threshold is not a
+    /// guarantee of control throughout the seasonal cycle. With an amplitude
+    /// of 0 the run is exactly the unforced one.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::SeasonalForcingNeedsAdaptiveStep`] for
+    /// settings with a fixed timestep: fixed-step forcing is not supported.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use episim_core::{SeasonalForcing, SimulationError, SimulationSettings};
+    ///
+    /// let winter = SeasonalForcing::new(0.3, 365.0, 15.0)?;
+    /// let settings = SimulationSettings::adaptive(3650.0, 1.0)?.with_seasonal_forcing(winter)?;
+    /// assert_eq!(settings.seasonal_forcing(), Some(&winter));
+    ///
+    /// assert_eq!(
+    ///     SimulationSettings::new(3650.0, 0.25)?.with_seasonal_forcing(winter),
+    ///     Err(SimulationError::SeasonalForcingNeedsAdaptiveStep)
+    /// );
+    /// # Ok::<(), SimulationError>(())
+    /// ```
+    pub fn with_seasonal_forcing(self, forcing: SeasonalForcing) -> Result<Self, SimulationError> {
+        let Stepping::Adaptive(_) = self.stepping else {
+            return Err(SimulationError::SeasonalForcingNeedsAdaptiveStep);
+        };
+        Ok(Self {
+            seasonal_forcing: Some(forcing),
+            ..self
+        })
+    }
+
+    /// The seasonal forcing, if one was attached.
+    pub fn seasonal_forcing(&self) -> Option<&SeasonalForcing> {
+        self.seasonal_forcing.as_ref()
+    }
+
+    /// Whether a seasonal forcing with an amplitude above 0 is attached.
+    pub(crate) fn forced(&self) -> bool {
+        self.seasonal_forcing
+            .is_some_and(|forcing| forcing.amplitude() > 0.0)
     }
 
     /// The vaccination schedule, if one was attached.

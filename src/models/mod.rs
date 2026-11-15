@@ -2,6 +2,7 @@ use crate::accuracy::{RICHARDSON_FACTOR, StepErrorEstimate, estimate_step_error}
 use crate::error::SimulationError;
 use crate::metrics::{EpidemicMetrics, basic_reproduction_number, calculate_metrics};
 use crate::result::SimulationResult;
+use crate::schedule::SeasonalForcing;
 use crate::settings::{SimulationSettings, Stepping};
 use crate::simulation::adaptive::run_adaptive;
 use crate::simulation::driver::run_simulation;
@@ -81,8 +82,15 @@ pub(crate) trait Model<const N: usize> {
 /// and with the rate counted once, steps near the limit were accepted that
 /// left a fifth of the susceptibles wrong (RK4 keeps 1/3 where the exact
 /// decay keeps e^-2). Measured; see `tests/stability_evidence_tests.rs`.
+///
+/// A seasonal forcing multiplies the transmission rate by up to
+/// `1 + amplitude`; without one the factor is exactly 1, so the limit is
+/// unchanged.
 fn limiting_rate<const N: usize, M: Model<N>>(model: &M, settings: &SimulationSettings) -> f64 {
-    model.fastest_rate(model.beta() * settings.largest_multiplier())
+    let seasonal = settings
+        .seasonal_forcing()
+        .map_or(1.0, SeasonalForcing::largest_multiplier);
+    model.fastest_rate(model.beta() * settings.largest_multiplier() * seasonal)
         + 1.25 * settings.largest_vaccination_rate()
 }
 
@@ -111,6 +119,8 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     let varies_transmission = settings.varies_transmission();
     let final_vaccination_rate = settings.final_vaccination_rate();
     let vaccinates = settings.vaccinates();
+    let forcing = settings.seasonal_forcing().copied();
+    let forced = settings.forced();
     let derivative = |multiplier: f64, vaccination_rate: f64, values: [f64; N]| {
         model.derivative(
             model.beta() * multiplier,
@@ -130,15 +140,21 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
             M::COMPARTMENTS,
         )?,
         // No timestep to reject: the solver chooses its steps, none longer
-        // than the fixed-step stability limit allows. The models do not
-        // depend on time, so the stage time is dropped here.
+        // than the fixed-step stability limit allows. Only a seasonal
+        // forcing depends on time; it is evaluated at each stage's time, and
+        // not at all without one, so unforced runs are unchanged. (Fixed-step
+        // settings cannot carry a forcing.)
         Stepping::Adaptive(adaptive) => run_adaptive(
             M::to_array(&initial_state),
             population,
             &settings,
             adaptive,
             validation::largest_stable_step(limiting_rate),
-            |_time, multiplier, vaccination_rate, values| {
+            |time, multiplier, vaccination_rate, values| {
+                let multiplier = match forcing {
+                    Some(forcing) => multiplier * forcing.multiplier_at(time),
+                    None => multiplier,
+                };
                 derivative(multiplier, vaccination_rate, values)
             },
             M::from_array,
@@ -161,8 +177,12 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
     );
     // The final size equation assumes a constant transmission rate and no
     // way out of the susceptible compartment but infection.
-    if varies_transmission || vaccinates {
+    if varies_transmission || vaccinates || forced {
         metrics.final_size_fraction = None;
+    }
+    // A forced model has no equilibrium to settle at.
+    if forced {
+        metrics.endemic_prevalence = None;
     }
     Ok(SimulationResult {
         trajectory: output.trajectory,
