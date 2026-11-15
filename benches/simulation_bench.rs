@@ -97,7 +97,7 @@ fn accuracy_cases(duration_days: f64) -> Vec<(&'static str, SimulationSettings)>
         ("adaptive_default", adaptive.clone()),
         (
             "adaptive_tight",
-            adaptive.with_tolerances(1e-8, 1e-11).unwrap(),
+            adaptive.with_tolerances(1e-8, 1e-15).unwrap(),
         ),
     ]
 }

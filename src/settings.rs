@@ -53,7 +53,11 @@ pub(crate) enum Stepping {
 }
 
 const DEFAULT_RELATIVE_TOLERANCE: f64 = 1e-6;
-const DEFAULT_ABSOLUTE_TOLERANCE_FRACTION: f64 = 1e-9;
+/// Far below any count that matters, on purpose: a compartment that an
+/// intervention takes down to a millionth of a person can regrow, and an
+/// error made below the absolute tolerance regrows with it. With 1e-9 the
+/// stability evidence found runs 6e-4 N off after a lockdown.
+const DEFAULT_ABSOLUTE_TOLERANCE_FRACTION: f64 = 1e-15;
 /// A step-error estimate reruns an adaptive run with both tolerances divided
 /// by this.
 const REFINEMENT: f64 = 32.0;
@@ -151,14 +155,21 @@ impl SimulationSettings {
     }
 
     /// Sets the error tolerances of an adaptive run. The defaults are `1e-6`
-    /// and `1e-9`.
+    /// and `1e-15`.
     ///
     /// `relative_tolerance` is a fraction of each value.
     /// `absolute_tolerance_fraction` is a fraction of the initial population
     /// `N`, so the absolute tolerance is `absolute_tolerance_fraction * N`
-    /// people: the default `1e-9` is one millionth of a person in a
-    /// population of 1,000. The solver holds its estimate of each step's
-    /// error below `absolute + relative * |value|`.
+    /// people: the default `1e-15` is `1e-12` of a person in a population of
+    /// 1,000. The solver holds its estimate of each step's error below
+    /// `absolute + relative * |value|`.
+    ///
+    /// The absolute tolerance is the size below which a compartment is no
+    /// longer tracked to the relative tolerance. The default is far below any
+    /// count that matters because such a compartment can regrow: with an
+    /// absolute tolerance of a millionth of a person, a lockdown that takes
+    /// the infected below it leaves the outbreak that follows about 0.5% off.
+    /// Raise it only if no compartment that falls that low can grow again.
     ///
     /// The error of the whole run is usually larger than the tolerances: for
     /// the reference SIR outbreak it is about 0.5 thousandths of a person at
