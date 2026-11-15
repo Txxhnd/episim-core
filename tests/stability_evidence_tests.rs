@@ -50,15 +50,21 @@
 //! 1/64 day. Their schedule changes are moved half a day later, so that the
 //! solver must stop between two records; see `gather_adaptive`.
 //!
+//! An eighth ignored test, `adaptive_evidence_with_seasonal_forcing`, keeps
+//! the evidence for seasonal forcing, which only the adaptive solver
+//! supports: `gather`'s draws with a random forcing, run adaptively at the
+//! default tolerances and compared with the same run at rtol 1e-12; see
+//! `gather_forced`.
+//!
 //! A smaller sample is not kept in the normal suite: with 500 configurations
 //! it could not detect either a loosened limit or a missing coupled SEIR rate,
 //! while this one detects both.
 
 use episim_core::{
-    Observation, SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationResult,
-    SimulationSettings, SirParameters, SirState, SirsParameters, SisParameters, SisState,
-    TransmissionSchedule, VaccinationSchedule, simulate_seir, simulate_seirs, simulate_sir,
-    simulate_sirs, simulate_sis,
+    Observation, SeasonalForcing, SeirParameters, SeirState, SeirsParameters, SimulationError,
+    SimulationResult, SimulationSettings, SirParameters, SirState, SirsParameters, SisParameters,
+    SisState, TransmissionSchedule, VaccinationSchedule, simulate_seir, simulate_seirs,
+    simulate_sir, simulate_sirs, simulate_sis,
 };
 
 const POPULATION: f64 = 1000.0;
@@ -1323,6 +1329,243 @@ fn adaptive_evidence_with_schedules() {
 fn adaptive_evidence_with_vaccination() {
     let evidence = gather_adaptive(250_000, Scheduled::Vaccination);
     report_adaptive("adaptive with vaccination", &evidence, &[0, 1, 3, 4]);
+}
+
+/// Tolerances of the reference runs for seasonal forcing, which has no
+/// fixed-step solver to compare with.
+fn forcing_reference(duration: f64, record_interval: f64) -> SimulationSettings {
+    SimulationSettings::adaptive(duration, record_interval)
+        .unwrap()
+        .with_tolerances(1e-12, 1e-15)
+        .unwrap()
+        .with_max_steps(10_000_000)
+        .unwrap()
+}
+
+/// As `adaptive_row`, for a forced run: the reference is the same run at
+/// rtol 1e-12, and the exact flow over a recorded day is a run at that
+/// tolerance from the recorded state, with the forcing seen from that day
+/// (its peak day moved back by the day) and 64 records.
+#[allow(clippy::too_many_arguments)]
+fn forced_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize>(
+    evidence: &mut AdaptiveEvidence,
+    index: usize,
+    simulate: fn(P, S, SimulationSettings) -> Result<SimulationResult<S>, SimulationError>,
+    parameters: P,
+    initial: S,
+    duration: f64,
+    forcing: SeasonalForcing,
+    entries: fn(&Observation<S>) -> [f64; K],
+) {
+    let with =
+        |settings: SimulationSettings, forcing| settings.with_seasonal_forcing(forcing).unwrap();
+    let describe = || {
+        format!(
+            "{} {parameters:?} {initial:?} {forcing:?} duration {duration}",
+            MODELS[index]
+        )
+    };
+    let Ok(fine) = simulate(
+        parameters,
+        initial,
+        with(forcing_reference(duration, 1.0), forcing),
+    ) else {
+        evidence.skipped += 1;
+        return;
+    };
+    let run = match simulate(
+        parameters,
+        initial,
+        with(
+            SimulationSettings::adaptive(duration, 1.0).unwrap(),
+            forcing,
+        ),
+    ) {
+        Ok(run) => run,
+        Err(error) => {
+            evidence.failed[index] += 1;
+            if evidence.failed_lines.len() < KEPT_LINES {
+                evidence
+                    .failed_lines
+                    .push(format!("{error:?}: {}", describe()));
+            }
+            return;
+        }
+    };
+    evidence.completed[index] += 1;
+    evidence.accepted_steps += run.diagnostics.steps_executed as u64;
+    evidence.rejected_steps += run.diagnostics.rejected_steps as u64;
+    let local = |state, start: f64, interval: f64| {
+        let seen = SeasonalForcing::new(
+            forcing.amplitude(),
+            forcing.period_days(),
+            forcing.peak_day() - start,
+        )
+        .unwrap();
+        simulate(
+            parameters,
+            state,
+            with(forcing_reference(interval, interval / 64.0), seen),
+        )
+        .map(|result| result.trajectory)
+    };
+    let check = check_adaptive_run(&run.trajectory, &fine.trajectory, &[], entries, local);
+    if check.largest_difference > evidence.largest_difference[index] {
+        evidence.largest_difference[index] = check.largest_difference;
+        evidence.largest_difference_run[index] = describe();
+    }
+    if check.flagged {
+        evidence.flagged[index] += 1;
+        if evidence.flagged_lines.len() < KEPT_LINES {
+            evidence.flagged_lines.push(format!(
+                "largest difference {:.3e} N: {}",
+                check.largest_difference,
+                describe()
+            ));
+        }
+    }
+}
+
+/// The stability evidence for seasonal forcing: `configurations` of
+/// `gather`'s draws (generators 42 and 7: rates, durations, initial states,
+/// `omega`), each with a forcing from generator 19, drawn in this order:
+/// amplitude in `[0, 1)`, period in `[2, 400)` days, peak day in
+/// `[0, period)`. Short periods matter: a period of a few days is where a
+/// limit on rates alone could fail, and the design study
+/// (`design/027-seasonal-forcing.md`) found 14 such fixed-step runs flagged,
+/// which is why forcing is adaptive only. All five models, without births
+/// and deaths. Each run is adaptive at the default tolerances with one
+/// record a day, against the same run at rtol 1e-12.
+fn gather_forced(configurations: u32) -> AdaptiveEvidence {
+    let mut generator = Generator(42);
+    let mut omega_generator = Generator(7);
+    let mut forcing_generator = Generator(19);
+    let mut evidence = AdaptiveEvidence::default();
+    for _ in 0..configurations {
+        let beta = generator.unit() * 2.1;
+        let sigma = (generator.unit() * 2.1).max(1e-3);
+        let gamma = (generator.unit() * 2.1).max(1e-3);
+        let mut duration = 2.0 + (generator.unit() * 40.0).floor();
+        if generator.unit() < 0.3 {
+            duration += generator.unit();
+        }
+        let (a, b, c, d) = (
+            generator.unit(),
+            generator.unit(),
+            generator.unit() * 0.2,
+            generator.unit(),
+        );
+        let omega = (omega_generator.unit() * 2.1).max(1e-3);
+        let amplitude = forcing_generator.unit();
+        let period_days = 2.0 + forcing_generator.unit() * 398.0;
+        let peak_day = forcing_generator.unit() * period_days;
+        let forcing = SeasonalForcing::new(amplitude, period_days, peak_day).unwrap();
+
+        let total = a + b + c;
+        let sir0 = SirState {
+            susceptible: POPULATION * a / total,
+            infected: POPULATION * b / total,
+            recovered: POPULATION * c / total,
+        };
+        let total = a + b + c + d;
+        let seir0 = SeirState {
+            susceptible: POPULATION * a / total,
+            exposed: POPULATION * d / total,
+            infected: POPULATION * b / total,
+            recovered: POPULATION * c / total,
+        };
+        let sis0 = SisState {
+            susceptible: POPULATION * a / (a + b),
+            infected: POPULATION * b / (a + b),
+        };
+        let e = &mut evidence;
+        forced_row(
+            e,
+            0,
+            simulate_sir,
+            SirParameters {
+                beta_per_day: beta,
+                gamma_per_day: gamma,
+                mu_per_day: 0.0,
+            },
+            sir0,
+            duration,
+            forcing,
+            sir_entries,
+        );
+        forced_row(
+            e,
+            1,
+            simulate_seir,
+            SeirParameters {
+                beta_per_day: beta,
+                sigma_per_day: sigma,
+                gamma_per_day: gamma,
+                mu_per_day: 0.0,
+            },
+            seir0,
+            duration,
+            forcing,
+            seir_entries,
+        );
+        forced_row(
+            e,
+            2,
+            simulate_sis,
+            SisParameters {
+                beta_per_day: beta,
+                gamma_per_day: gamma,
+            },
+            sis0,
+            duration,
+            forcing,
+            sis_entries,
+        );
+        forced_row(
+            e,
+            3,
+            simulate_sirs,
+            SirsParameters {
+                beta_per_day: beta,
+                gamma_per_day: gamma,
+                omega_per_day: omega,
+                mu_per_day: 0.0,
+            },
+            sir0,
+            duration,
+            forcing,
+            sir_entries,
+        );
+        forced_row(
+            e,
+            4,
+            simulate_seirs,
+            SeirsParameters {
+                beta_per_day: beta,
+                sigma_per_day: sigma,
+                gamma_per_day: gamma,
+                omega_per_day: omega,
+                mu_per_day: 0.0,
+            },
+            seir0,
+            duration,
+            forcing,
+            seir_entries,
+        );
+    }
+    evidence
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence_with_seasonal_forcing() {
+    let draws = std::env::var("EVIDENCE_DRAWS").map_or(250_000, |n| n.parse().unwrap());
+    let evidence = gather_forced(draws);
+    report_adaptive(
+        "adaptive with seasonal forcing",
+        &evidence,
+        &[0, 1, 2, 3, 4],
+    );
 }
 
 /// Runs a model coarse and fine without a schedule, counts the run as
