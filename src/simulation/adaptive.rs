@@ -17,8 +17,9 @@ const LARGEST_FACTOR: f64 = 5.0;
 /// The derivative receives the stage time, the transmission multiplier, the
 /// vaccination rate and the state. The multiplier and the rate are those of
 /// the schedule segment the step lies in: the run stops exactly at every
-/// schedule change, so no step crosses one. As in `run_simulation`, the last
-/// entry of the state is the cumulative infection count, recorded in each
+/// schedule change, so no step crosses one. As in `run_simulation`, the
+/// compartments come first, followed by the cumulative infection count and,
+/// if there is room, the cumulative vaccination count, recorded in each
 /// [`Observation`] and not part of the population.
 ///
 /// No step is longer than `max_step_days`. Error control alone would let the
@@ -44,8 +45,11 @@ where
     D: Fn(f64, f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
-    assert_eq!(compartment_names.len() + 1, N, "one name per compartment");
-    let compartments = N - 1;
+    let compartments = compartment_names.len();
+    assert!(
+        N == compartments + 1 || N == compartments + 2,
+        "one name per compartment, then one or two counts"
+    );
     let duration = settings.duration_days();
     let interval = adaptive.record_interval_days;
     let relative = adaptive.relative_tolerance;
@@ -87,14 +91,24 @@ where
     let observe = |time_days, state: [f64; N]| Observation {
         time_days,
         cumulative_infections: state[compartments],
+        cumulative_vaccinations: if N > compartments + 1 {
+            state[compartments + 1]
+        } else {
+            0.0
+        },
         state: to_state(state),
     };
     // Size of an acceptable error in each entry between two states.
     let scale = |index: usize, before: &[f64; N], after: &[f64; N]| {
         absolute + relative * before[index].abs().max(after[index].abs())
     };
+    // The error norm covers the compartments and the cumulative infections.
+    // The cumulative vaccinations, if present, are left out: they are the
+    // integral of a controlled quantity, and leaving them out keeps every
+    // run's steps exactly as they were before the count existed.
+    let controlled = compartments + 1;
     let root_mean_square = |entry: &dyn Fn(usize) -> f64| {
-        ((0..N).map(|i| entry(i).powi(2)).sum::<f64>() / N as f64).sqrt()
+        ((0..controlled).map(|i| entry(i).powi(2)).sum::<f64>() / controlled as f64).sqrt()
     };
 
     let mut state = initial;

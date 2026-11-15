@@ -221,7 +221,7 @@ pub fn estimate_seir_step_error(
     estimate(&parameters, initial_state, settings)
 }
 
-impl Model<5> for SeirParameters {
+impl Model<6> for SeirParameters {
     type State = SeirState;
     const COMPARTMENTS: &'static [&'static str] =
         &["susceptible", "exposed", "infected", "recovered"];
@@ -277,17 +277,18 @@ impl Model<5> for SeirParameters {
         beta_per_day.max(coupled_rate)
     }
 
-    fn to_array(state: &SeirState) -> [f64; 5] {
+    fn to_array(state: &SeirState) -> [f64; 6] {
         [
             state.susceptible,
             state.exposed,
             state.infected,
             state.recovered,
             0.0,
+            0.0,
         ]
     }
 
-    fn from_array([susceptible, exposed, infected, recovered, _]: [f64; 5]) -> SeirState {
+    fn from_array([susceptible, exposed, infected, recovered, _, _]: [f64; 6]) -> SeirState {
         SeirState {
             susceptible,
             exposed,
@@ -301,8 +302,8 @@ impl Model<5> for SeirParameters {
         beta_per_day: f64,
         vaccination_rate: f64,
         population: f64,
-        [susceptible, exposed, infected, recovered, _]: [f64; 5],
-    ) -> [f64; 5] {
+        [susceptible, exposed, infected, recovered, _, _]: [f64; 6],
+    ) -> [f64; 6] {
         // Dividing first avoids multiplying two large population values.
         let infection_flow = beta_per_day * (susceptible / population) * infected;
         let progression_flow = self.sigma_per_day * exposed;
@@ -320,6 +321,7 @@ impl Model<5> for SeirParameters {
             progression_flow - recovery_flow - mu * infected,
             recovery_flow + vaccination_flow - mu * recovered,
             infection_flow,
+            vaccination_flow,
         ]
     }
 

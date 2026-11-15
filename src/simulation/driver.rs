@@ -21,11 +21,12 @@ pub(crate) struct SimulationOutput<S> {
 ///
 /// The derivative receives the transmission multiplier and the vaccination
 /// rate for the step, from the settings' schedules (1 and 0 without them),
-/// and the state. The last entry of
-/// the state is the cumulative infection count `C`, which the derivative
-/// integrates as `dC/dt = beta * S * I / N`. The entries
-/// before it are the compartments, named by `compartment_names`. `C` is
-/// recorded in each [`Observation`] and is not part of the population.
+/// and the state. The first entries of the state are the compartments,
+/// named by `compartment_names`. After them come the cumulative infection
+/// count `C`, which the derivative integrates as `dC/dt = beta * S * I / N`,
+/// and, if the array has room for it, the cumulative vaccination count `W`
+/// (0 otherwise). Both are recorded in each [`Observation`] and are not part
+/// of the population.
 ///
 /// `population` is the fixed initial population the caller validated; the
 /// compartments of every accepted state are checked against it, recorded or
@@ -43,11 +44,19 @@ where
     D: Fn(f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
-    assert_eq!(compartment_names.len() + 1, N, "one name per compartment");
-    let compartments = N - 1;
+    let compartments = compartment_names.len();
+    assert!(
+        N == compartments + 1 || N == compartments + 2,
+        "one name per compartment, then one or two counts"
+    );
     let observe = |time_days, state: [f64; N]| Observation {
         time_days,
         cumulative_infections: state[compartments],
+        cumulative_vaccinations: if N > compartments + 1 {
+            state[compartments + 1]
+        } else {
+            0.0
+        },
         state: to_state(state),
     };
     let duration = settings.duration_days();
@@ -254,6 +263,7 @@ mod tests {
             Observation {
                 time_days: 0.0,
                 cumulative_infections: 0.0,
+                cumulative_vaccinations: 0.0,
                 state: [100.0, 0.0]
             }
         );

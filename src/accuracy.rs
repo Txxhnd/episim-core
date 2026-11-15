@@ -16,15 +16,17 @@ pub(crate) const RICHARDSON_FACTOR: f64 = 16.0 / 15.0;
 /// nothing about how well the model describes a real outbreak.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct StepErrorEstimate {
-    /// Estimated largest absolute error, in individuals, of any compartment
-    /// or of the cumulative infections at any recorded time.
+    /// Estimated largest absolute error, in individuals, of any compartment,
+    /// of the cumulative infections or of the cumulative vaccinations at any
+    /// recorded time.
     pub max_absolute_error: f64,
     /// `max_absolute_error` divided by the initial population.
     pub max_relative_error: f64,
 }
 
 /// Compares a run with its refined run, which must hold observations at
-/// the same times (see `SimulationSettings::refined`). The largest
+/// the same times (see `SimulationSettings::refined`): every compartment,
+/// the cumulative infections and the cumulative vaccinations. The largest
 /// difference is multiplied by `correction`, which accounts for the error
 /// left in the refined run.
 pub(crate) fn estimate_step_error<S, const N: usize>(
@@ -40,6 +42,9 @@ pub(crate) fn estimate_step_error<S, const N: usize>(
         debug_assert_eq!(coarse.time_days, fine.time_days);
         max_difference =
             max_difference.max((coarse.cumulative_infections - fine.cumulative_infections).abs());
+        // 0 in both runs without vaccination, so such estimates are unchanged.
+        max_difference = max_difference
+            .max((coarse.cumulative_vaccinations - fine.cumulative_vaccinations).abs());
         let (coarse, fine) = (compartments(&coarse.state), compartments(&fine.state));
         for index in 0..N {
             max_difference = max_difference.max((coarse[index] - fine[index]).abs());

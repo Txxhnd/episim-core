@@ -46,6 +46,10 @@ fn print_metrics(case: &str, metrics: &EpidemicMetrics) {
     );
     println!("{case} final-size {}", option(metrics.final_size_fraction));
     println!("{case} endemic {}", option(metrics.endemic_prevalence));
+    println!(
+        "{case} vaccinations {}",
+        bits(metrics.cumulative_vaccinations)
+    );
 }
 
 fn print<S>(
@@ -64,9 +68,10 @@ fn print<S>(
         let Observation {
             time_days,
             cumulative_infections,
+            cumulative_vaccinations,
             ..
         } = *observation;
-        let values: Vec<String> = [time_days, cumulative_infections]
+        let values: Vec<String> = [time_days, cumulative_infections, cumulative_vaccinations]
             .into_iter()
             .chain(entries(&observation.state))
             .map(bits)

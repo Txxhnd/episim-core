@@ -153,7 +153,7 @@ pub fn estimate_sis_step_error(
     estimate(&parameters, initial_state, settings)
 }
 
-impl Model<3> for SisParameters {
+impl Model<4> for SisParameters {
     type State = SisState;
     const COMPARTMENTS: &'static [&'static str] = &["susceptible", "infected"];
 
@@ -184,11 +184,11 @@ impl Model<3> for SisParameters {
         (beta_per_day + self.gamma_per_day).max(1.25 * self.gamma_per_day)
     }
 
-    fn to_array(state: &SisState) -> [f64; 3] {
-        [state.susceptible, state.infected, 0.0]
+    fn to_array(state: &SisState) -> [f64; 4] {
+        [state.susceptible, state.infected, 0.0, 0.0]
     }
 
-    fn from_array([susceptible, infected, _]: [f64; 3]) -> SisState {
+    fn from_array([susceptible, infected, _, _]: [f64; 4]) -> SisState {
         SisState {
             susceptible,
             infected,
@@ -200,8 +200,8 @@ impl Model<3> for SisParameters {
         beta_per_day: f64,
         _vaccination_rate: f64,
         population: f64,
-        [susceptible, infected, _]: [f64; 3],
-    ) -> [f64; 3] {
+        [susceptible, infected, _, _]: [f64; 4],
+    ) -> [f64; 4] {
         // Dividing first avoids multiplying two large population values.
         let infection_flow = beta_per_day * (susceptible / population) * infected;
         let recovery_flow = self.gamma_per_day * infected;
@@ -209,6 +209,8 @@ impl Model<3> for SisParameters {
             recovery_flow - infection_flow,
             infection_flow - recovery_flow,
             infection_flow,
+            // SIS has no vaccination.
+            0.0,
         ]
     }
 

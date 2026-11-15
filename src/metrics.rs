@@ -41,6 +41,11 @@ pub struct EpidemicMetrics {
     /// New infections by the final simulation time per head of the initial
     /// population: `C(T) / N(0)`.
     pub cumulative_incidence_fraction: f64,
+    /// Vaccinations given between the start and the final simulation time,
+    /// in doses: the `cumulative_vaccinations` of the last observation. Each
+    /// dose counts once, so this counts administrations, not people. 0
+    /// without vaccination.
+    pub cumulative_vaccinations: f64,
     /// Fraction of the initial population newly infected by the time the
     /// epidemic is over, `(S(0) - S(inf)) / N(0)`, from the final size
     /// equation. `cumulative_incidence_fraction` approaches it as the
@@ -202,6 +207,9 @@ where
         cumulative_incidence_fraction: finite(
             cumulative_infections_since_start / initial_population,
         )?,
+        cumulative_vaccinations: finite(
+            last.cumulative_vaccinations - first.cumulative_vaccinations,
+        )?,
         final_size_fraction: None,
         endemic_prevalence: None,
     })
@@ -232,6 +240,7 @@ mod tests {
             .map(|&(time_days, susceptible, infectious)| Observation {
                 time_days,
                 cumulative_infections: points[0].1 - susceptible,
+                cumulative_vaccinations: 0.0,
                 state: [susceptible, infectious],
             })
             .collect();
@@ -300,6 +309,7 @@ mod tests {
             [(0.0, 0.0), (1.0, 30.0), (2.0, 70.0)].map(|(time_days, infections)| Observation {
                 time_days,
                 cumulative_infections: infections,
+                cumulative_vaccinations: 0.0,
                 state: [500.0, 100.0],
             });
         let metrics = calculate_metrics(&trajectory, 1000.0, 0.5, 0.25, |state| state[1]).unwrap();

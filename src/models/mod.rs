@@ -18,7 +18,8 @@ pub(crate) mod sis;
 /// [`simulate`]. Implemented by each model's parameter type.
 ///
 /// The state array holds the compartments followed by the cumulative
-/// infection count, so `N` is one more than the number of compartments.
+/// infection count and the cumulative vaccination count, so `N` is two more
+/// than the number of compartments.
 /// This trait is private: the public API stays one concrete function per model.
 pub(crate) trait Model<const N: usize> {
     /// The public state type.
@@ -40,7 +41,8 @@ pub(crate) trait Model<const N: usize> {
     /// Fastest rate at which any state of the model can decay when the
     /// transmission rate is `beta`; sets the stability limit.
     fn fastest_rate(&self, beta: f64) -> f64;
-    /// The compartments of `state` followed by a cumulative infection count of 0.
+    /// The compartments of `state` followed by cumulative infection and
+    /// vaccination counts of 0.
     fn to_array(state: &Self::State) -> [f64; N];
     /// The state held in the compartments of `values`.
     fn from_array(values: [f64; N]) -> Self::State;
