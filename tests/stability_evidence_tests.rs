@@ -39,6 +39,10 @@
 //! for runs with a vaccination schedule, for every model but SIS, which
 //! rejects vaccination; see its comment.
 //!
+//! A fourth ignored test, `stability_evidence_with_births_and_deaths`, does
+//! the same for runs with a birth and death rate `mu`, for every model but
+//! SIS, which has none; see `gather_with_births_and_deaths`.
+//!
 //! Three more ignored tests, `adaptive_evidence`,
 //! `adaptive_evidence_with_schedules` and `adaptive_evidence_with_vaccination`,
 //! keep the evidence for the adaptive solver: the same configurations, run
@@ -1319,4 +1323,172 @@ fn adaptive_evidence_with_schedules() {
 fn adaptive_evidence_with_vaccination() {
     let evidence = gather_adaptive(250_000, Scheduled::Vaccination);
     report_adaptive("adaptive with vaccination", &evidence, &[0, 1, 3, 4]);
+}
+
+/// Runs a model coarse and fine without a schedule, counts the run as
+/// accepted when both succeed, and records it as flagged per
+/// `scheduled_run_flagged`.
+macro_rules! vital_row {
+    ($evidence:expr, $index:expr, $label:expr, $simulate:ident, $initial:expr, $parameters:expr,
+     $duration:expr, $entries:expr) => {{
+        let with = |step: f64| SimulationSettings::new($duration, step).unwrap();
+        // The fine run is made only for accepted coarse runs: most draws are
+        // rejected by the stability limit, and the fine run is the expensive part.
+        if let Ok(run) = $simulate($parameters, $initial, with(1.0)) {
+            if let Ok(reference) = $simulate($parameters, $initial, with(1.0 / 64.0)) {
+                $evidence.accepted[$index] += 1;
+                let local = |state, _start: f64, step: f64| {
+                    $simulate(
+                        $parameters,
+                        state,
+                        SimulationSettings::new(step, step / 64.0).unwrap(),
+                    )
+                    .map(|result| result.trajectory)
+                };
+                if scheduled_run_flagged(
+                    &run.trajectory,
+                    reference.trajectory.last().unwrap(),
+                    $entries,
+                    local,
+                ) {
+                    $evidence.flagged.push(format!(
+                        "{} {:?} {:?} duration {}",
+                        $label, $parameters, $initial, $duration
+                    ));
+                }
+            }
+        }
+    }};
+}
+
+/// A birth and death rate per day: half the draws in `[0, 2.1)` like the
+/// other rates, half in `[0, 0.01)`, the range of real populations.
+fn draw_mu(generator: &mut Generator) -> f64 {
+    let (large, value) = (generator.unit() < 0.5, generator.unit());
+    if large { value * 2.1 } else { value * 0.01 }
+}
+
+/// As `gather`, for runs with births and deaths at a rate `mu` from
+/// `draw_mu`. The stability limit must then hold with `mu` counted in every
+/// outflow, and SIR and SEIR take the limits of SIRS and SEIRS, because
+/// their recovered return to the susceptible pool through death and birth.
+/// SIS has no such rate.
+///
+/// The draws are `draw_vaccinated`'s, without its schedule: generators 42, 7
+/// and 13, and 17 for `mu`, for SIR, SEIR and SIRS. SEIRS sums five terms, so
+/// too few of those draws are accepted; it gets its own
+/// `seirs_configurations` draws from generators 101, 103, 107 and 109.
+fn gather_with_births_and_deaths(
+    configurations: u32,
+    seirs_configurations: u32,
+) -> VaccinatedEvidence {
+    let mut generator = Generator(42);
+    let mut omega_generator = Generator(7);
+    let mut schedule_generator = Generator(13);
+    let mut mu_generator = Generator(17);
+    let mut evidence = VaccinatedEvidence::default();
+    for _ in 0..configurations {
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
+        );
+        let (mu, duration) = (draw_mu(&mut mu_generator), draw.duration);
+        let sir = SirParameters {
+            beta_per_day: draw.beta,
+            gamma_per_day: draw.gamma,
+            mu_per_day: mu,
+        };
+        vital_row!(
+            evidence,
+            0,
+            "SIR",
+            simulate_sir,
+            draw.sir0,
+            sir,
+            duration,
+            sir_entries
+        );
+        let seir = SeirParameters {
+            beta_per_day: draw.beta,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
+            mu_per_day: mu,
+        };
+        vital_row!(
+            evidence,
+            1,
+            "SEIR",
+            simulate_seir,
+            draw.seir0,
+            seir,
+            duration,
+            seir_entries
+        );
+        let sirs = SirsParameters {
+            beta_per_day: draw.beta,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
+            mu_per_day: mu,
+        };
+        vital_row!(
+            evidence,
+            2,
+            "SIRS",
+            simulate_sirs,
+            draw.sir0,
+            sirs,
+            duration,
+            sir_entries
+        );
+    }
+
+    let mut generator = Generator(101);
+    let mut omega_generator = Generator(103);
+    let mut schedule_generator = Generator(107);
+    let mut mu_generator = Generator(109);
+    for _ in 0..seirs_configurations {
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
+        );
+        let (mu, duration) = (draw_mu(&mut mu_generator), draw.duration);
+        let seirs = SeirsParameters {
+            beta_per_day: draw.beta,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
+            mu_per_day: mu,
+        };
+        vital_row!(
+            evidence,
+            3,
+            "SEIRS",
+            simulate_seirs,
+            draw.seir0,
+            seirs,
+            duration,
+            seir_entries
+        );
+    }
+    evidence
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn stability_evidence_with_births_and_deaths() {
+    let evidence = gather_with_births_and_deaths(250_000, 2_000_000);
+    let [sir, seir, sirs, seirs] = evidence.accepted;
+    println!(
+        "with births and deaths: accepted SIR runs: {sir}, accepted SEIR runs: {seir}, \
+         accepted SIRS runs: {sirs}, accepted SEIRS runs: {seirs}, flagged: {}",
+        evidence.flagged.len()
+    );
+    // Enough accepted runs per model that a pass means something.
+    assert!(
+        evidence.accepted.iter().all(|&count| count >= 5_000),
+        "{evidence:?}"
+    );
+    assert!(evidence.flagged.is_empty(), "{:#?}", evidence.flagged);
 }
