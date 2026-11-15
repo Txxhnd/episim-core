@@ -1,7 +1,9 @@
 name: Stability evidence
 
-# The measurement behind the timestep stability limits takes about four
-# minutes in release mode, so it is not part of the CI run on every push.
+# The measurements behind the timestep stability limits and the adaptive
+# solver took about 16 minutes in release mode on a dual-core laptop (six
+# tests of 250,000 draws each), so they are not part of the CI run on every
+# push.
 on:
   workflow_dispatch:
   schedule:
@@ -14,7 +16,7 @@ jobs:
   evidence:
     name: Stability evidence (release, ignored test)
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
