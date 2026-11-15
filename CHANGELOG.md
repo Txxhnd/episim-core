@@ -22,11 +22,16 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   stability limit, and schedule changes may fall on any day. Fixed-step RK4
   remains the default and is unchanged.
 - `SimulationSettings::with_tolerances(relative_tolerance,
-  absolute_tolerance_fraction)`, with defaults `1e-6` and `1e-9`; the second
+  absolute_tolerance_fraction)`, with defaults `1e-6` and `1e-15`; the second
   is a fraction of the initial population.
 - `SimulationSettings::record_interval_days()`, `relative_tolerance()` and
   `absolute_tolerance_fraction()`.
 - `SimulationError::InvalidTolerance`.
+- Stability evidence for the adaptive solver: three ignored tests of 250,000
+  draws each (no schedule, a transmission schedule, a vaccination schedule),
+  run by the weekly workflow. No run fails a state check or is flagged.
+- Benchmarks comparing the adaptive solver with RK4 at equal accuracy. It
+  is not faster; see `docs/architecture.md`.
 
 ### Changed
 

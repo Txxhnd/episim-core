@@ -146,8 +146,52 @@ carried the cumulative infections, the same workloads took 0.69, 9.2 and
 1,000,000-step SIR case was 78 to 105 ms, so treat differences of less than
 about 20% as noise on this machine; the extra integrated value made no
 measurable difference. Memory use was not measured; the trajectory accounts
-for 40 bytes (SIR) or 48 bytes (SEIR) per recorded step. SIS, SIRS and SEIRS
-are not benchmarked.
+for 40 bytes (SIR) or 48 bytes (SEIR) per recorded step. SIS and SIRS are
+not benchmarked.
+
+### Adaptive solver
+
+Measured with `cargo bench --bench simulation_bench -- adaptive` (Criterion
+0.7, 10 samples per case) on 2026-11-15, on the same machine with rustc
+1.100.0. Each run is recorded once a day, and its error is the largest
+difference, in people, from RK4 at 1/1024 day over all compartments and the
+cumulative infections at every recorded day. These numbers are a baseline
+for comparison on the same machine, not a performance target or guarantee.
+
+SIR, `beta = 0.3`, `gamma = 0.1`, initial state `(990, 10, 0)`, 160 days:
+
+| Case | Median | Largest error | Accepted steps | Rejected |
+|---|---:|---:|---:|---:|
+| RK4, step 1 day | 16.8 µs | 4.2e-3 | 160 | |
+| RK4, step 1/2 day | 30.7 µs | 2.8e-4 | 320 | |
+| RK4, step 1/4 day | 57.3 µs | 1.8e-5 | 640 | |
+| adaptive, default tolerances | 42.5 µs | 5.4e-4 | 66 | 3 |
+| adaptive, relative tolerance 1e-8 | 69.3 µs | 8.1e-6 | 146 | 2 |
+
+SEIRS, `beta = 0.5`, `sigma = 0.2`, `gamma = 0.1`, `omega = 0.01`, initial
+state `(980, 10, 10, 0)`, 1,000 days. The infection settles to its endemic
+level, so the error would allow long steps, and the step cap of
+`2 / 0.81 = 2.47` days is what limits them:
+
+| Case | Median | Largest error | Accepted steps | Rejected |
+|---|---:|---:|---:|---:|
+| RK4, step 1 day | 102 µs | 3.7e-3 | 1,000 | |
+| RK4, step 1/2 day | 208 µs | 2.4e-4 | 2,000 | |
+| RK4, step 1/4 day | 400 µs | 1.5e-5 | 4,000 | |
+| adaptive, default tolerances | 261 µs | 1.1e-4 | 432 | 1 |
+| adaptive, relative tolerance 1e-8 | 426 µs | 9.4e-7 | 519 | 5 |
+
+The adaptive solver is not faster. On the SIR run, RK4 at a half-day step
+is both quicker and more accurate than the adaptive solver at its default
+tolerances. On the SEIRS run the adaptive solver at its defaults is twice
+as accurate as RK4 at a half-day step and about 25% slower, and at a
+relative tolerance of 1e-8 it is 16 times as accurate as RK4 at a
+quarter-day step in about the same time (Criterion's interval for that case
+was wide, 304 to 654 µs). An adaptive step takes far fewer steps but each
+costs several times an RK4 step, and a fixed cost of validation and metrics
+is a large part of runs this short. Choose the adaptive solver for what it
+does differently, no step to choose and schedule changes on any day, not
+for speed.
 
 For release 0.2.0 (2026-11-14, rustc 1.100.0) the same workloads were run on
 the 0.1.0 code and the 0.2.0 code back to back, with these medians:

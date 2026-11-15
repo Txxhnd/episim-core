@@ -343,6 +343,16 @@ where they differ.
 8. **Seasonality is deferred** to its own design. The adaptive derivative
    interface takes the stage time now, so it can be added later.
 
+**Amendment, 2026-11-15: the default absolute tolerance is `1e-15 × N`.**
+The evidence required below, once run at `1e-9 × N`, found nothing flagged
+but a largest difference from a fine run of 6.1e-4 N with transmission
+schedules. A lockdown took the infected to 3.5e-7 people, below the
+absolute tolerance of 1e-6 people, where their relative error is not held
+(0.5% by the end of the lockdown), and the outbreak regrew from them: 0.6
+people off out of 70. At `1e-12 × N` the same run was still 0.11 people
+off; at `1e-15 × N`, 2.8e-3. The owner chose `1e-15 × N` and a rerun of the
+evidence.
+
 **Evidence required before shipping.** The study ran 50,000 unscheduled
 draws, not the 250,000 planned, and its zero-flag evidence used a different
 absolute tolerance from the default it recommended. Before release:

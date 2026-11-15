@@ -61,7 +61,7 @@ pub fn simulate_seir(
   `SimulationSettings::adaptive(duration_days, record_interval_days)` makes
   settings for the adaptive solver instead, with the same step limit;
   `with_tolerances(relative_tolerance, absolute_tolerance_fraction)` changes
-  its tolerances from `1e-6` and `1e-9`. The second is a fraction of the
+  its tolerances from `1e-6` and `1e-15`. The second is a fraction of the
   initial population, so the names carry the units. For adaptive settings
   `step_days()` and `record_every()` are `None`, and
   `record_interval_days()`, `relative_tolerance()` and

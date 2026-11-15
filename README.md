@@ -170,7 +170,7 @@ assert!(result.diagnostics.steps_executed < 160);
 
 `with_tolerances(relative, absolute_fraction)` sets the tolerances: the
 first is a fraction of each value, the second a fraction of the initial
-population. The defaults are `1e-6` and `1e-9`. Fixed-step RK4 remains the
+population. The defaults are `1e-6` and `1e-15`. Fixed-step RK4 remains the
 default solver.
 
 Two more examples are meant for teaching. One prints a whole outbreak as

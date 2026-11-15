@@ -255,7 +255,7 @@ next. Fixed-step RK4 stays the default.
 **Tolerances and their units.** `with_tolerances(relative_tolerance,
 absolute_tolerance_fraction)`: the first is a fraction of each value, the
 second a fraction of the initial population `N`. The defaults are `1e-6`
-and `1e-9`. A trial step is accepted when
+and `1e-15`. A trial step is accepted when
 
 ```text
 sqrt(mean_i (error_i / (absolute_fraction * N + relative * max(|before_i|, |after_i|)))^2) <= 1
@@ -264,9 +264,24 @@ sqrt(mean_i (error_i / (absolute_fraction * N + relative * max(|before_i|, |afte
 over the compartments and the cumulative infections. The tolerances bound
 this estimate for each step, not the error of the run, which accumulates:
 for the reference SIR outbreak (`beta = 0.3`, `gamma = 0.1`, 10 infected in
-1,000, 160 days) the defaults give an error of 5.5e-4 people, in 54 accepted
+1,000, 160 days) the defaults give an error of 5.4e-4 people, in 66 accepted
 and 3 rejected steps. Tolerances looser than the defaults have not been
 validated.
+
+**Why the absolute tolerance is so small.** The absolute tolerance is the
+size below which a compartment's relative error is no longer held. That is
+harmless for a compartment that stays small, but not for one that regrows.
+With an absolute tolerance of `1e-9 * N`, a millionth of a person in a
+population of 1,000, the evidence below found runs up to 6.1e-4 N away from
+a fine run, all with a transmission schedule. In the worst, ten days at 7%
+of the contacts took the infected down to 3.5e-7 people, where they were
+0.5% off by the end of the lockdown; transmission then doubled, and the
+outbreak that regrew from them was 0.6 people off out of 70. At
+`1e-12 * N` the same run was 0.11 people off, and at the default,
+`1e-15 * N`, 2.8e-3. Fixed-step RK4 has no such floor: a decaying
+compartment is multiplied by the same factor each step however small it is.
+Raise the absolute tolerance only if no compartment that falls that low can
+grow again.
 
 **Step size.** After each trial the step is multiplied by
 `0.9 * error^(-1/5)`, kept between 0.2 and 5, and not allowed to grow right
@@ -313,10 +328,66 @@ the number of recorded observations, and that part is checked before the
 run starts. `steps_executed` in the diagnostics is the number of accepted
 steps and `rejected_steps` the number of rejected ones.
 
-**Evidence.** The step cap rests on the design study's measurements, which
-were made on a prototype, at 50,000 draws, without schedules. Kept,
-repeatable evidence for this solver, like that for the fixed-step limit, is
-not in the repository yet.
+**Evidence.** Three ignored tests in `tests/stability_evidence_tests.rs`
+keep the evidence for this solver, as others do for the fixed-step limit.
+Each draws 250,000 configurations: the rates, durations and initial states
+of the fixed-step evidence, with rates up to 2.1 per day. No draw is
+rejected, since there is no step to reject. Each model is run adaptively at
+the default tolerances with one record a day, and with RK4 at 1/64 day
+recording the same days. A run is flagged if, over a recorded day, a
+compartment or the cumulative infections move against the exact flow from
+the same state, or if any recorded value is more than 0.1 N from the fine
+run. Every recorded value is compared, and the recorded values of an
+adaptive run are interpolated, so this checks the dense output too. A run
+that returns an error fails the test: the state checks are enforced, on
+accepted steps and on interpolated observations.
+
+- `adaptive_evidence`: no schedule.
+- `adaptive_evidence_with_schedules`: a transmission schedule with two
+  changes and multipliers in `[0, 2)`.
+- `adaptive_evidence_with_vaccination`: a vaccination schedule with two
+  changes and rates in `[0, 2)` per day, for every model but SIS.
+
+Schedule changes fall on a day and a half (`k + 0.5`), so the solver must
+stop between two records.
+
+| Test | Model | Completed | Flagged | Failed | Largest difference from the fine run |
+|---|---|---:|---:|---:|---:|
+| no schedule | SIR | 250,000 | 0 | 0 | 2.2e-6 N |
+| | SEIR | 250,000 | 0 | 0 | 4.8e-7 N |
+| | SIS | 250,000 | 0 | 0 | 2.9e-6 N |
+| | SIRS | 250,000 | 0 | 0 | 1.8e-6 N |
+| | SEIRS | 250,000 | 0 | 0 | 4.7e-7 N |
+| transmission schedule | SIR | 250,000 | 0 | 0 | 1.3e-5 N |
+| | SEIR | 250,000 | 0 | 0 | 4.8e-7 N |
+| | SIS | 250,000 | 0 | 0 | 3.1e-5 N |
+| | SIRS | 250,000 | 0 | 0 | 5.7e-6 N |
+| | SEIRS | 250,000 | 0 | 0 | 1.5e-6 N |
+| vaccination schedule | SIR | 250,000 | 0 | 0 | 1.9e-6 N |
+| | SEIR | 250,000 | 0 | 0 | 3.9e-7 N |
+| | SIRS | 250,000 | 0 | 0 | 3.0e-6 N |
+| | SEIRS | 250,000 | 0 | 0 | 4.0e-7 N |
+
+Rejected trial steps were 0.4%, 1.4% and 1.5% of the accepted ones in the
+three tests. The largest differences are with a transmission schedule, in
+runs where a lockdown takes the infected far below one person before the
+outbreak regrows (see "Why the absolute tolerance is so small").
+
+The tests can fail. With the step cap removed, 64,523 SIR, 34,603 SEIR,
+23,633 SIS, 16,728 SIRS and 7,689 SEIRS runs of the first test return
+`NegativeCompartment`, and up to 34,881 more per model are flagged. With the
+derivative not evaluated again at a schedule change, the second test flags
+86 SIR, 7 SEIR, 8 SIS and 1 SIRS run, with differences up to 0.07 N. Both
+were measured with the absolute tolerance at `1e-9 * N`, before the default
+was lowered.
+
+This is evidence, not a proof, and it covers what it ran: the default
+tolerances, one record a day, a population of 1,000, and rates up to 2.1
+per day (4.2 under a schedule). Other tolerances and recording intervals
+are not covered. All six evidence tests together take about 15 minutes in
+release mode; repeat them with
+`cargo test --release --test stability_evidence_tests -- --ignored --nocapture`.
+The weekly "Stability evidence" workflow runs them.
 
 ## Estimating the step error
 
@@ -344,8 +415,8 @@ With adaptive settings there is no step to halve. The second run has both
 tolerances divided by 32 instead, records the same times, and the largest
 difference between the two runs is reported as it is, without the 16/15
 factor: a tolerance 32 times tighter leaves about 3% of the error. For the
-reference SIR outbreak at the default tolerances the estimate is 5.5e-4
-people, and the error measured against RK4 at 1/1024 day is 5.5e-4. Each of
+reference SIR outbreak at the default tolerances the estimate is 5.2e-4
+people, and the error measured against RK4 at 1/1024 day is 5.4e-4. Each of
 the two runs has its own step limit.
 
 Limits of the estimate:
