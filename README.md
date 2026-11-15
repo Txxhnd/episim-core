@@ -36,7 +36,7 @@ or in `Cargo.toml`:
 
 ```toml
 [dependencies]
-episim-core = "0.2"
+episim-core = "0.3"
 ```
 
 ```rust

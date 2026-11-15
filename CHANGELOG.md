@@ -4,7 +4,12 @@ All notable changes to this project are recorded in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.0] - 2026-11-15
+
+The first release on crates.io. Vaccination schedules and an opt-in
+adaptive solver. Under Cargo's rules for 0.x versions this release may
+change the public API; the two breaking changes are marked below.
+Fixed-step runs without vaccination give the same results as 0.2.1.
 
 ### Added
 
@@ -56,8 +61,8 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## [0.2.2] - 2026-11-14
 
-The first release on crates.io. No change to the library; compatible with
-0.2.1.
+Prepared for crates.io, but not tagged or published: its change ships in
+0.3.0. No change to the library; compatible with 0.2.1.
 
 ### Changed
 
