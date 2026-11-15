@@ -93,7 +93,7 @@ fn adaptive_settings_report_their_values() {
     assert_eq!(settings.record_every(), None);
     assert_eq!(settings.record_interval_days(), Some(1.0));
     assert_eq!(settings.relative_tolerance(), Some(1e-6));
-    assert_eq!(settings.absolute_tolerance_fraction(), Some(1e-9));
+    assert_eq!(settings.absolute_tolerance_fraction(), Some(1e-15));
     assert_eq!(settings.max_steps(), 1_000_000);
 
     let fixed = SimulationSettings::new(160.0, 0.25).unwrap();
@@ -177,9 +177,9 @@ fn tighter_tolerances_give_a_smaller_error() {
         &simulate_sir(SIR, SIR0, adaptive(160.0, 1.0)).unwrap(),
         &reference,
     );
-    let tight = adaptive(160.0, 1.0).with_tolerances(1e-8, 1e-11).unwrap();
+    let tight = adaptive(160.0, 1.0).with_tolerances(1e-8, 1e-15).unwrap();
     let error = max_error(&simulate_sir(SIR, SIR0, tight).unwrap(), &reference);
-    println!("tolerances 1e-8 and 1e-11, SIR 160 days: {error:.2e} people");
+    println!("relative tolerance 1e-8, SIR 160 days: {error:.2e} people");
     assert!(error < 1e-5, "{error}");
     assert!(error < default);
 }
@@ -257,6 +257,51 @@ fn schedule_changes_may_fall_on_any_day() {
     let error = max_error(&run, &simulate_sir(SIR, SIR0, fine).unwrap());
     println!("lockdown on days 20.3 and 50.7: {error:.2e} people");
     assert!(error < 1e-3, "{error}");
+}
+
+#[test]
+fn a_lockdown_that_nearly_ends_the_outbreak_does_not_spoil_its_regrowth() {
+    // Found by the adaptive stability evidence with an absolute tolerance of
+    // 1e-9 of the population, a millionth of a person here. Ten days at 7% of
+    // the contacts take the infected down to 3.5e-7 people; below the
+    // absolute tolerance the solver no longer held their relative error, was
+    // 0.5% off by day 12, and the outbreak that regrew from them was 0.6
+    // people off on day 30.
+    let parameters = SirParameters {
+        beta_per_day: 1.975006213841603,
+        gamma_per_day: 1.8439391768340605,
+    };
+    let initial = SirState {
+        susceptible: 832.761575735257,
+        infected: 8.42458185836611,
+        recovered: 158.81384240637692,
+    };
+    let lockdown = || {
+        TransmissionSchedule::new(&[(2.5, 0.07175418755562335), (12.5, 1.9751343209298289)])
+            .unwrap()
+    };
+    let adaptive = adaptive(30.0, 1.0)
+        .with_transmission_schedule(lockdown())
+        .unwrap();
+    let fine = SimulationSettings::new(30.0, 1.0 / 64.0)
+        .unwrap()
+        .with_record_every(64)
+        .unwrap()
+        .with_transmission_schedule(lockdown())
+        .unwrap();
+    let run = simulate_sir(parameters, initial, adaptive).unwrap();
+    let fine = simulate_sir(parameters, initial, fine).unwrap();
+    // Mid-lockdown the infected are far below a person and still right to
+    // a relative 1e-4.
+    let (low, exact) = (
+        run.trajectory[12].state.infected,
+        fine.trajectory[12].state.infected,
+    );
+    assert!(exact < 1e-6);
+    assert!((low - exact).abs() < 1e-4 * exact, "{low} against {exact}");
+    let error = max_error(&run, &fine);
+    println!("lockdown to 3.5e-7 infected, then regrowth: {error:.2e} people");
+    assert!(error < 1e-2, "{error}");
 }
 
 #[test]
@@ -381,7 +426,7 @@ fn adaptive_step_error_estimate_tracks_the_true_error() {
 fn adaptive_step_error_estimate_does_not_apply_the_rk4_factor() {
     let run = simulate_sir(SIR, SIR0, adaptive(160.0, 1.0)).unwrap();
     let refined = adaptive(160.0, 1.0)
-        .with_tolerances(1e-6 / 32.0, 1e-9 / 32.0)
+        .with_tolerances(1e-6 / 32.0, 1e-15 / 32.0)
         .unwrap();
     let refined = simulate_sir(SIR, SIR0, refined).unwrap();
     let estimate = estimate_sir_step_error(SIR, SIR0, adaptive(160.0, 1.0)).unwrap();
