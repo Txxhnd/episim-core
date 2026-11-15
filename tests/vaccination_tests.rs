@@ -413,3 +413,165 @@ fn step_error_estimate_works_with_vaccination() {
         estimate_sir_step_error(SIR, SIR0, vaccinated(160.0, 0.25, &[(0.0, 0.01)])).unwrap();
     assert!(estimate.max_absolute_error < 1e-3);
 }
+
+/// A campaign from day 10 to day 60 at 2% of susceptibles a day.
+fn campaign() -> VaccinationSchedule {
+    VaccinationSchedule::new(&[(10.0, 0.02), (60.0, 0.0)]).unwrap()
+}
+
+fn both_solvers() -> [SimulationSettings; 2] {
+    [
+        SimulationSettings::new(160.0, 0.25)
+            .unwrap()
+            .with_vaccination_schedule(campaign())
+            .unwrap(),
+        SimulationSettings::adaptive(160.0, 1.0)
+            .unwrap()
+            .with_vaccination_schedule(campaign())
+            .unwrap(),
+    ]
+}
+
+#[test]
+fn vaccinations_are_counted_and_reach_the_metric() {
+    for settings in both_solvers() {
+        let result = simulate_sir(SIR, SIR0, settings).unwrap();
+        let counts: Vec<f64> = result
+            .trajectory
+            .iter()
+            .map(|observation| observation.cumulative_vaccinations)
+            .collect();
+        assert_eq!(counts[0], 0.0);
+        assert!(counts.windows(2).all(|pair| pair[1] >= pair[0]));
+        assert!(*counts.last().unwrap() > 100.0, "{counts:?}");
+        assert_eq!(
+            *counts.last().unwrap(),
+            result.metrics.cumulative_vaccinations
+        );
+    }
+}
+
+/// Without births, everyone who leaves the susceptibles of SIR and SEIR is
+/// infected or vaccinated: `S(0) - S(t) = C(t) + W(t)`.
+#[test]
+fn susceptibles_lost_are_infections_plus_vaccinations() {
+    for settings in both_solvers() {
+        let sir = simulate_sir(SIR, SIR0, settings.clone()).unwrap();
+        for observation in &sir.trajectory {
+            let lost = SIR0.susceptible - observation.state.susceptible;
+            let counted = observation.cumulative_infections + observation.cumulative_vaccinations;
+            assert!((lost - counted).abs() < 1e-9, "{lost} against {counted}");
+        }
+        let seir = simulate_seir(SEIR, SEIR0, settings).unwrap();
+        for observation in &seir.trajectory {
+            let lost = SEIR0.susceptible - observation.state.susceptible;
+            let counted = observation.cumulative_infections + observation.cumulative_vaccinations;
+            assert!((lost - counted).abs() < 1e-9, "{lost} against {counted}");
+        }
+    }
+}
+
+#[test]
+fn vaccinations_never_fall_under_waning() {
+    let sirs = SirsParameters {
+        beta_per_day: 0.3,
+        gamma_per_day: 0.1,
+        omega_per_day: 0.05,
+        mu_per_day: 0.0,
+    };
+    let seirs = SeirsParameters {
+        beta_per_day: 0.3,
+        sigma_per_day: 0.2,
+        gamma_per_day: 0.1,
+        omega_per_day: 0.05,
+        mu_per_day: 0.0,
+    };
+    for settings in both_solvers() {
+        let counts = |trajectory: Vec<f64>| {
+            assert!(trajectory.windows(2).all(|pair| pair[1] >= pair[0]));
+            assert!(*trajectory.last().unwrap() > 0.0);
+        };
+        counts(
+            simulate_sirs(sirs, SIR0, settings.clone())
+                .unwrap()
+                .trajectory
+                .iter()
+                .map(|observation| observation.cumulative_vaccinations)
+                .collect(),
+        );
+        counts(
+            simulate_seirs(seirs, SEIR0, settings)
+                .unwrap()
+                .trajectory
+                .iter()
+                .map(|observation| observation.cumulative_vaccinations)
+                .collect(),
+        );
+    }
+}
+
+#[test]
+fn no_vaccinations_are_counted_without_a_schedule() {
+    let sirs = SirsParameters {
+        beta_per_day: 0.3,
+        gamma_per_day: 0.1,
+        omega_per_day: 0.05,
+        mu_per_day: 0.0,
+    };
+    let seirs = SeirsParameters {
+        beta_per_day: 0.3,
+        sigma_per_day: 0.2,
+        gamma_per_day: 0.1,
+        omega_per_day: 0.05,
+        mu_per_day: 0.0,
+    };
+    for settings in [
+        SimulationSettings::new(160.0, 0.25).unwrap(),
+        SimulationSettings::adaptive(160.0, 1.0).unwrap(),
+    ] {
+        let zero = |counts: Vec<f64>, metric: f64| {
+            assert!(counts.iter().all(|&count| count == 0.0));
+            assert_eq!(metric, 0.0);
+        };
+        let sir = simulate_sir(SIR, SIR0, settings.clone()).unwrap();
+        zero(
+            sir.trajectory
+                .iter()
+                .map(|o| o.cumulative_vaccinations)
+                .collect(),
+            sir.metrics.cumulative_vaccinations,
+        );
+        let seir = simulate_seir(SEIR, SEIR0, settings.clone()).unwrap();
+        zero(
+            seir.trajectory
+                .iter()
+                .map(|o| o.cumulative_vaccinations)
+                .collect(),
+            seir.metrics.cumulative_vaccinations,
+        );
+        let sis = simulate_sis(SIS, SIS0, settings.clone()).unwrap();
+        zero(
+            sis.trajectory
+                .iter()
+                .map(|o| o.cumulative_vaccinations)
+                .collect(),
+            sis.metrics.cumulative_vaccinations,
+        );
+        let run = simulate_sirs(sirs, SIR0, settings.clone()).unwrap();
+        zero(
+            run.trajectory
+                .iter()
+                .map(|o| o.cumulative_vaccinations)
+                .collect(),
+            run.metrics.cumulative_vaccinations,
+        );
+        let run = simulate_seirs(seirs, SEIR0, settings).unwrap();
+        zero(
+            run.trajectory
+                .iter()
+                .map(|o| o.cumulative_vaccinations)
+                .collect(),
+            run.metrics.cumulative_vaccinations,
+        );
+    }
+}

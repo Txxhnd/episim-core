@@ -25,14 +25,12 @@ fn seir_returns_initial_and_final_observations() {
     let result = simulate_seir(PARAMETERS, INITIAL, settings(10.0, 3.0)).unwrap();
 
     assert_eq!(result.trajectory.len(), 5);
-    assert_eq!(
-        result.trajectory[0],
-        Observation {
-            time_days: 0.0,
-            cumulative_infections: 0.0,
-            state: INITIAL
-        }
-    );
+    // `Observation` is `#[non_exhaustive]`, so its fields are compared one by one.
+    let first = result.trajectory[0];
+    assert_eq!(first.time_days, 0.0);
+    assert_eq!(first.cumulative_infections, 0.0);
+    assert_eq!(first.cumulative_vaccinations, 0.0);
+    assert_eq!(first.state, INITIAL);
     let last = result.trajectory[4];
     assert_eq!(last.time_days, 10.0);
     // With beta > gamma the epidemic grows: susceptibles fall, recoveries accumulate.
