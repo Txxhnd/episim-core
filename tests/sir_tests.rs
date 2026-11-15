@@ -5,6 +5,7 @@ use episim_core::{
 const PARAMETERS: SirParameters = SirParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const INITIAL: SirState = SirState {
@@ -76,6 +77,7 @@ fn sir_beta_zero_matches_analytical_recovery_solution() {
     let parameters = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 900.0,
@@ -131,6 +133,7 @@ fn sir_cumulative_infections_equal_the_drop_in_susceptibles() {
         let parameters = SirParameters {
             beta_per_day,
             gamma_per_day,
+            mu_per_day: 0.0,
         };
         let result = simulate_sir(parameters, INITIAL, settings(160.0, 0.25)).unwrap();
         assert_eq!(result.trajectory[0].cumulative_infections, 0.0);
@@ -250,6 +253,7 @@ fn sir_rejects_step_too_large_for_stable_integration() {
         let parameters = SirParameters {
             beta_per_day,
             gamma_per_day,
+            mu_per_day: 0.0,
         };
         simulate_sir(parameters, INITIAL, settings(duration, step))
     };
@@ -280,6 +284,7 @@ fn sir_stability_check_uses_the_step_actually_taken() {
     let parameters = SirParameters {
         beta_per_day: 0.3,
         gamma_per_day: 0.5,
+        mu_per_day: 0.0,
     };
     let result = simulate_sir(parameters, INITIAL, settings(1.0, 7.0)).unwrap();
     assert_eq!(result.diagnostics.steps_executed, 1);
@@ -288,6 +293,7 @@ fn sir_stability_check_uses_the_step_actually_taken() {
     let fast = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 4.0,
+        mu_per_day: 0.0,
     };
     assert_eq!(
         simulate_sir(fast, INITIAL, settings(1.0, 7.0)).unwrap_err(),
@@ -303,6 +309,7 @@ fn sir_reports_metric_overflow_before_integrating() {
     let parameters = SirParameters {
         beta_per_day: 10.0,
         gamma_per_day: f64::MIN_POSITIVE,
+        mu_per_day: 0.0,
     };
     assert_eq!(
         simulate_sir(parameters, INITIAL, settings(1e9, 0.1)).unwrap_err(),
@@ -390,6 +397,7 @@ fn sir_step_error_estimate_matches_the_error_against_a_fine_reference() {
     let parameters = SirParameters {
         beta_per_day: 0.5,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let run = |step| simulate_sir(parameters, INITIAL, settings(40.0, step)).unwrap();
     let estimate =
@@ -415,6 +423,7 @@ fn sir_step_error_estimate_falls_about_sixteenfold_when_the_step_is_halved() {
     let parameters = SirParameters {
         beta_per_day: 0.5,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let estimate = |step| {
         episim_core::estimate_sir_step_error(parameters, INITIAL, settings(40.0, step))
@@ -517,6 +526,7 @@ fn sir_effective_reproduction_number_rejects_invalid_input() {
     let overflowing = SirParameters {
         beta_per_day: 10.0,
         gamma_per_day: f64::MIN_POSITIVE,
+        mu_per_day: 0.0,
     };
     assert_eq!(
         overflowing
@@ -534,6 +544,7 @@ fn sir_step_error_estimate_refines_a_step_longer_than_the_run() {
     let parameters = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 1.0,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 0.0,

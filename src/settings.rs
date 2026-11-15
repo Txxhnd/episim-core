@@ -120,7 +120,7 @@ impl SimulationSettings {
     /// ```
     /// use episim_core::{SimulationSettings, SirParameters, SirState, simulate_sir};
     ///
-    /// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+    /// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
     /// let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
     /// // 160 days, one observation a day; no timestep to choose.
     /// let settings = SimulationSettings::adaptive(160.0, 1.0)?;

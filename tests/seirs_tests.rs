@@ -8,6 +8,7 @@ const PARAMETERS: SeirsParameters = SeirsParameters {
     sigma_per_day: 0.2,
     gamma_per_day: 0.1,
     omega_per_day: 0.01,
+    mu_per_day: 0.0,
 };
 
 const INITIAL: SeirState = SeirState {
@@ -27,6 +28,7 @@ fn parameters(beta: f64, sigma: f64, gamma: f64, omega: f64) -> SeirsParameters 
         sigma_per_day: sigma,
         gamma_per_day: gamma,
         omega_per_day: omega,
+        mu_per_day: 0.0,
     }
 }
 
@@ -45,6 +47,7 @@ fn seirs_without_waning_is_seir() {
             beta_per_day: 0.5,
             sigma_per_day: 0.2,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         },
         INITIAL,
         settings(200.0, 0.25),

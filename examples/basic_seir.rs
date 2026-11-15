@@ -9,6 +9,7 @@ fn main() -> Result<(), SimulationError> {
         beta_per_day: 0.5,
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial_state = SeirState {
         susceptible: 980.0,

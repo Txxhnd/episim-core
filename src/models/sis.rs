@@ -169,7 +169,7 @@ impl Model<3> for SisParameters {
         self.beta_per_day
     }
 
-    fn gamma(&self) -> f64 {
+    fn removal_rate(&self) -> f64 {
         self.gamma_per_day
     }
 

@@ -27,6 +27,11 @@ pub struct SeirsParameters {
     /// immunity and become susceptible again; must be finite and
     /// non-negative. `1 / omega_per_day` is the mean duration of immunity.
     pub omega_per_day: f64,
+    /// Per-capita birth rate and death rate, per day; 0 for a closed
+    /// population. Births enter the susceptible compartment at
+    /// `mu_per_day * N`, and every compartment loses `mu_per_day` times its
+    /// size per day, so the population stays constant.
+    pub mu_per_day: f64,
 }
 
 impl SeirsParameters {
@@ -34,7 +39,8 @@ impl SeirsParameters {
         validation::non_negative_rate("beta_per_day", self.beta_per_day)?;
         validation::positive_rate("sigma_per_day", self.sigma_per_day)?;
         validation::positive_rate("gamma_per_day", self.gamma_per_day)?;
-        validation::non_negative_rate("omega_per_day", self.omega_per_day)
+        validation::non_negative_rate("omega_per_day", self.omega_per_day)?;
+        validation::non_negative_rate("mu_per_day", self.mu_per_day)
     }
 
     /// Model-derived effective reproduction number in `state`: `R0 * S / N`,
@@ -58,7 +64,7 @@ impl SeirsParameters {
     /// result is not finite.
     pub fn effective_reproduction_number(&self, state: &SeirState) -> Result<f64, SimulationError> {
         self.validate()?;
-        let r0 = basic_reproduction_number(self.beta_per_day, self.gamma_per_day)?;
+        let r0 = basic_reproduction_number(self.beta_per_day, self.removal_rate())?;
         effective_reproduction_number(
             r0,
             state.susceptible,
@@ -110,6 +116,7 @@ impl SeirsParameters {
 ///     sigma_per_day: 0.2,
 ///     gamma_per_day: 0.1,
 ///     omega_per_day: 0.01,
+///     mu_per_day: 0.0,
 /// };
 /// let initial_state = SeirState { susceptible: 980.0, exposed: 10.0, infected: 10.0, recovered: 0.0 };
 /// let result = simulate_seirs(parameters, initial_state, SimulationSettings::new(5000.0, 0.25)?)?;
@@ -170,15 +177,24 @@ impl Model<5> for SeirsParameters {
         self.beta_per_day
     }
 
-    fn gamma(&self) -> f64 {
-        self.gamma_per_day
+    fn removal_rate(&self) -> f64 {
+        // (gamma + mu) * (sigma + mu) / sigma: an infection ends by recovery
+        // or death, and only sigma / (sigma + mu) of the exposed live to
+        // become infectious. In this form it is exactly gamma when mu is 0.
+        (self.gamma_per_day + self.mu_per_day) * (1.0 + self.mu_per_day / self.sigma_per_day)
     }
 
     fn fastest_rate(&self, beta_per_day: f64) -> f64 {
         // The sum of all four rates. Tighter formulas built from SEIR's coupled
         // rate let through runs whose recovered compartment rises over a step
         // where it should fall. Measured; see `tests/stability_evidence_tests.rs`.
-        beta_per_day + self.sigma_per_day + self.gamma_per_day + self.omega_per_day
+        // Deaths add mu to the outflow of the exposed, the infected and the
+        // recovered.
+        beta_per_day
+            + self.sigma_per_day
+            + self.gamma_per_day
+            + self.omega_per_day
+            + 3.0 * self.mu_per_day
     }
 
     fn to_array(state: &SeirState) -> [f64; 5] {
@@ -215,11 +231,15 @@ impl Model<5> for SeirsParameters {
         // Vaccination moves susceptibles straight to the recovered compartment;
         // it is not an infection, so the cumulative count ignores it.
         let vaccination_flow = vaccination_rate * susceptible;
+        // Births enter the susceptible compartment at mu * N and every
+        // compartment loses mu times its size, so the total stays N. A birth
+        // is not an infection, so the cumulative count ignores it.
+        let mu = self.mu_per_day;
         [
-            waning_flow - infection_flow - vaccination_flow,
-            infection_flow - progression_flow,
-            progression_flow - recovery_flow,
-            recovery_flow + vaccination_flow - waning_flow,
+            waning_flow - infection_flow - vaccination_flow + mu * (population - susceptible),
+            infection_flow - progression_flow - mu * exposed,
+            progression_flow - recovery_flow - mu * infected,
+            recovery_flow + vaccination_flow - waning_flow - mu * recovered,
             infection_flow,
         ]
     }
@@ -250,12 +270,18 @@ impl Model<5> for SeirsParameters {
         // out too, and with nobody exposed or infected at the start it can
         // never take hold. R0 is scaled by the multiplier, and nu is the
         // vaccination rate, the run ends under.
+        // Deaths empty the recovered compartment as waning does, so
+        // omega + mu takes omega's place in that balance, and the exposed
+        // balance becomes sigma * E* = (gamma + mu) * I*; R0 already counts
+        // mu. With mu = 0 this is the same arithmetic as before.
+        let mu_per_day = self.mu_per_day;
+        let loss = omega_per_day + mu_per_day;
         let effective_r0 = r0 * final_multiplier;
         let herd = herd_immunity_threshold(effective_r0);
         metrics.endemic_prevalence = Some(
-            if omega_per_day > 0.0 && initial.exposed + initial.infected > 0.0 && herd > 0.0 {
-                ((herd - final_vaccination_rate / omega_per_day / effective_r0)
-                    / (1.0 + gamma_per_day / sigma_per_day + gamma_per_day / omega_per_day))
+            if loss > 0.0 && initial.exposed + initial.infected > 0.0 && herd > 0.0 {
+                ((herd - final_vaccination_rate / loss / effective_r0)
+                    / (1.0 + (gamma_per_day + mu_per_day) / sigma_per_day + gamma_per_day / loss))
                     .max(0.0)
             } else {
                 0.0

@@ -7,6 +7,7 @@ use episim_core::{
 const SIR: SirParameters = SirParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const SIR0: SirState = SirState {
@@ -270,6 +271,7 @@ fn a_lockdown_that_nearly_ends_the_outbreak_does_not_spoil_its_regrowth() {
     let parameters = SirParameters {
         beta_per_day: 1.975006213841603,
         gamma_per_day: 1.8439391768340605,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 832.761575735257,
@@ -309,6 +311,7 @@ fn vaccination_changes_may_fall_on_any_day() {
     let parameters = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 1000.0,
@@ -346,6 +349,7 @@ fn adaptive_runs_have_no_step_to_reject() {
     let parameters = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 3.0,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 0.0,

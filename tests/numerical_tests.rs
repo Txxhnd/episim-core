@@ -19,6 +19,7 @@ fn sir_population_drift_stays_within_release_threshold() {
         let parameters = SirParameters {
             beta_per_day,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         };
         let initial = SirState {
             susceptible: population - 10.0,
@@ -47,6 +48,7 @@ fn seir_population_drift_stays_within_release_threshold() {
             beta_per_day,
             sigma_per_day: 0.2,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         };
         let initial = SeirState {
             susceptible: population - 20.0,
@@ -108,6 +110,7 @@ fn metrics_and_diagnostics_remain_finite_for_reference_scenarios() {
             SirParameters {
                 beta_per_day,
                 gamma_per_day: 0.1,
+                mu_per_day: 0.0,
             },
             SirState {
                 susceptible: population - 10.0,
@@ -130,6 +133,7 @@ fn metrics_and_diagnostics_remain_finite_for_reference_scenarios() {
                 beta_per_day,
                 sigma_per_day: 0.2,
                 gamma_per_day: 0.1,
+                mu_per_day: 0.0,
             },
             SeirState {
                 susceptible: population - 20.0,
@@ -163,6 +167,7 @@ fn sir_and_seir_follow_the_exact_susceptible_recovered_relation() {
         SirParameters {
             beta_per_day: 0.3,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         },
         SirState {
             susceptible: 985.0,
@@ -185,6 +190,7 @@ fn sir_and_seir_follow_the_exact_susceptible_recovered_relation() {
             beta_per_day: 0.3,
             sigma_per_day: 0.2,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         },
         SeirState {
             susceptible: 980.0,

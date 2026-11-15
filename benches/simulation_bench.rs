@@ -34,6 +34,7 @@ fn bench_sir(criterion: &mut Criterion) {
     let parameters = SirParameters {
         beta_per_day: 0.3,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 990.0,
@@ -59,6 +60,7 @@ fn bench_seir(criterion: &mut Criterion) {
         beta_per_day: 0.5,
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SeirState {
         susceptible: 980.0,
@@ -154,6 +156,7 @@ fn bench_adaptive_sir(criterion: &mut Criterion) {
     let parameters = SirParameters {
         beta_per_day: 0.3,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 990.0,
@@ -187,6 +190,7 @@ fn bench_adaptive_seirs(criterion: &mut Criterion) {
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
         omega_per_day: 0.01,
+        mu_per_day: 0.0,
     };
     let initial = SeirState {
         susceptible: 980.0,

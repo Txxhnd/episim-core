@@ -157,6 +157,7 @@ fn gather(configurations: u32) -> Evidence {
         let parameters = SirParameters {
             beta_per_day: beta,
             gamma_per_day: gamma,
+            mu_per_day: 0.0,
         };
         let total = a + b + c;
         let initial = SirState {
@@ -192,6 +193,7 @@ fn gather(configurations: u32) -> Evidence {
             beta_per_day: beta,
             sigma_per_day: sigma,
             gamma_per_day: gamma,
+            mu_per_day: 0.0,
         };
         let total = a + b + c + d;
         let initial = SeirState {
@@ -271,6 +273,7 @@ fn gather(configurations: u32) -> Evidence {
             beta_per_day: beta,
             gamma_per_day: gamma,
             omega_per_day: omega,
+            mu_per_day: 0.0,
         };
         let total = a + b + c;
         let initial = SirState {
@@ -314,6 +317,7 @@ fn gather(configurations: u32) -> Evidence {
             sigma_per_day: sigma,
             gamma_per_day: gamma,
             omega_per_day: omega,
+            mu_per_day: 0.0,
         };
         let total = a + b + c + d;
         let initial = SeirState {
@@ -539,6 +543,7 @@ fn gather_scheduled(configurations: u32) -> ScheduledEvidence {
         let sir = |m: f64| SirParameters {
             beta_per_day: beta * m,
             gamma_per_day: gamma,
+            mu_per_day: 0.0,
         };
         scheduled_row!(
             evidence,
@@ -555,6 +560,7 @@ fn gather_scheduled(configurations: u32) -> ScheduledEvidence {
             beta_per_day: beta * m,
             sigma_per_day: sigma,
             gamma_per_day: gamma,
+            mu_per_day: 0.0,
         };
         scheduled_row!(
             evidence,
@@ -586,6 +592,7 @@ fn gather_scheduled(configurations: u32) -> ScheduledEvidence {
             beta_per_day: beta * m,
             gamma_per_day: gamma,
             omega_per_day: omega,
+            mu_per_day: 0.0,
         };
         scheduled_row!(
             evidence,
@@ -603,6 +610,7 @@ fn gather_scheduled(configurations: u32) -> ScheduledEvidence {
             sigma_per_day: sigma,
             gamma_per_day: gamma,
             omega_per_day: omega,
+            mu_per_day: 0.0,
         };
         scheduled_row!(
             evidence,
@@ -793,6 +801,7 @@ fn gather_vaccinated(configurations: u32, seirs_configurations: u32) -> Vaccinat
         let sir = SirParameters {
             beta_per_day: draw.beta,
             gamma_per_day: draw.gamma,
+            mu_per_day: 0.0,
         };
         vaccinated_row!(
             evidence,
@@ -809,6 +818,7 @@ fn gather_vaccinated(configurations: u32, seirs_configurations: u32) -> Vaccinat
             beta_per_day: draw.beta,
             sigma_per_day: draw.sigma,
             gamma_per_day: draw.gamma,
+            mu_per_day: 0.0,
         };
         vaccinated_row!(
             evidence,
@@ -825,6 +835,7 @@ fn gather_vaccinated(configurations: u32, seirs_configurations: u32) -> Vaccinat
             beta_per_day: draw.beta,
             gamma_per_day: draw.gamma,
             omega_per_day: draw.omega,
+            mu_per_day: 0.0,
         };
         vaccinated_row!(
             evidence,
@@ -854,6 +865,7 @@ fn gather_vaccinated(configurations: u32, seirs_configurations: u32) -> Vaccinat
             sigma_per_day: draw.sigma,
             gamma_per_day: draw.gamma,
             omega_per_day: draw.omega,
+            mu_per_day: 0.0,
         };
         vaccinated_row!(
             evidence,
@@ -1123,6 +1135,7 @@ fn gather_adaptive(configurations: u32, scheduled: Scheduled) -> AdaptiveEvidenc
         let sir = |multiplier: f64| SirParameters {
             beta_per_day: draw.beta * multiplier,
             gamma_per_day: draw.gamma,
+            mu_per_day: 0.0,
         };
         adaptive_row(
             &mut evidence,
@@ -1147,6 +1160,7 @@ fn gather_adaptive(configurations: u32, scheduled: Scheduled) -> AdaptiveEvidenc
             beta_per_day: draw.beta * multiplier,
             sigma_per_day: draw.sigma,
             gamma_per_day: draw.gamma,
+            mu_per_day: 0.0,
         };
         adaptive_row(
             &mut evidence,
@@ -1196,6 +1210,7 @@ fn gather_adaptive(configurations: u32, scheduled: Scheduled) -> AdaptiveEvidenc
             beta_per_day: draw.beta * multiplier,
             gamma_per_day: draw.gamma,
             omega_per_day: draw.omega,
+            mu_per_day: 0.0,
         };
         adaptive_row(
             &mut evidence,
@@ -1221,6 +1236,7 @@ fn gather_adaptive(configurations: u32, scheduled: Scheduled) -> AdaptiveEvidenc
             sigma_per_day: draw.sigma,
             gamma_per_day: draw.gamma,
             omega_per_day: draw.omega,
+            mu_per_day: 0.0,
         };
         adaptive_row(
             &mut evidence,

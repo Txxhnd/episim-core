@@ -8,6 +8,7 @@ use episim_core::{
 const SIR: SirParameters = SirParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const SIR0: SirState = SirState {
@@ -185,6 +186,7 @@ fn stability_limit_uses_the_largest_beta_in_force() {
     let fast = SirParameters {
         beta_per_day: 1.0,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let run = |changes: &[(f64, f64)]| {
         let schedule = TransmissionSchedule::new(changes).unwrap();
@@ -209,6 +211,7 @@ fn stability_limit_uses_the_largest_beta_in_force() {
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
         omega_per_day: 0.05,
+        mu_per_day: 0.0,
     };
     let seir0 = SeirState {
         susceptible: 980.0,
@@ -276,6 +279,7 @@ fn every_model_runs_a_lockdown_with_fewer_infections() {
                     beta_per_day: 0.5,
                     sigma_per_day: 0.2,
                     gamma_per_day: 0.1,
+                    mu_per_day: 0.0,
                 },
                 seir0,
                 settings.clone(),
@@ -300,6 +304,7 @@ fn every_model_runs_a_lockdown_with_fewer_infections() {
                     beta_per_day: 0.3,
                     gamma_per_day: 0.1,
                     omega_per_day: 0.01,
+                    mu_per_day: 0.0,
                 },
                 SIR0,
                 settings.clone(),
@@ -312,6 +317,7 @@ fn every_model_runs_a_lockdown_with_fewer_infections() {
                     sigma_per_day: 0.2,
                     gamma_per_day: 0.1,
                     omega_per_day: 0.01,
+                    mu_per_day: 0.0,
                 },
                 seir0,
                 settings,

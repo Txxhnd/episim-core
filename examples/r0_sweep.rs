@@ -23,6 +23,7 @@ fn main() -> Result<(), SimulationError> {
         let parameters = SirParameters {
             beta_per_day: r0 * GAMMA_PER_DAY,
             gamma_per_day: GAMMA_PER_DAY,
+            mu_per_day: 0.0,
         };
         let initial_state = SirState {
             susceptible: POPULATION - 1.0,

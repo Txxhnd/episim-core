@@ -43,6 +43,7 @@ fn sir_timestep_refinement_reduces_reference_error() {
     let parameters = SirParameters {
         beta_per_day: 0.5,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 990.0,
@@ -75,6 +76,7 @@ fn seir_timestep_refinement_reduces_reference_error() {
         beta_per_day: 0.5,
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SeirState {
         susceptible: 980.0,

@@ -16,6 +16,11 @@ pub struct SirParameters {
     pub beta_per_day: f64,
     /// Recovery rate in inverse days; must be finite and strictly positive.
     pub gamma_per_day: f64,
+    /// Per-capita birth rate and death rate, per day; 0 for a closed
+    /// population. Births enter the susceptible compartment at
+    /// `mu_per_day * N`, and every compartment loses `mu_per_day` times its
+    /// size per day, so the population stays constant.
+    pub mu_per_day: f64,
 }
 
 /// Population counts in each SIR compartment, used by both [`simulate_sir`]
@@ -38,7 +43,8 @@ pub struct SirState {
 impl SirParameters {
     pub(crate) fn validate(&self) -> Result<(), SimulationError> {
         validation::non_negative_rate("beta_per_day", self.beta_per_day)?;
-        validation::positive_rate("gamma_per_day", self.gamma_per_day)
+        validation::positive_rate("gamma_per_day", self.gamma_per_day)?;
+        validation::non_negative_rate("mu_per_day", self.mu_per_day)
     }
 
     /// Model-derived effective reproduction number in `state`: `R0 * S / N`,
@@ -67,7 +73,7 @@ impl SirParameters {
     /// ```
     /// use episim_core::{SimulationSettings, SirParameters, SirState, simulate_sir};
     ///
-    /// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+    /// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
     /// let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
     /// let result = simulate_sir(parameters, initial_state, SimulationSettings::new(160.0, 0.25)?)?;
     ///
@@ -81,7 +87,7 @@ impl SirParameters {
     /// ```
     pub fn effective_reproduction_number(&self, state: &SirState) -> Result<f64, SimulationError> {
         self.validate()?;
-        let r0 = basic_reproduction_number(self.beta_per_day, self.gamma_per_day)?;
+        let r0 = basic_reproduction_number(self.beta_per_day, self.removal_rate())?;
         effective_reproduction_number(
             r0,
             state.susceptible,
@@ -134,7 +140,7 @@ impl SirState {
 /// ```
 /// use episim_core::{SimulationSettings, SirParameters, SirState, simulate_sir};
 ///
-/// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+/// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 /// let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 /// let settings = SimulationSettings::new(160.0, 0.25)?;
 ///
@@ -178,7 +184,7 @@ pub fn simulate_sir(
 /// ```
 /// use episim_core::{SimulationSettings, SirParameters, SirState, estimate_sir_step_error};
 ///
-/// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+/// let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 /// let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 ///
 /// let coarse = estimate_sir_step_error(parameters, initial_state, SimulationSettings::new(160.0, 1.0)?)?;
@@ -213,14 +219,22 @@ impl Model<4> for SirParameters {
         self.beta_per_day
     }
 
-    fn gamma(&self) -> f64 {
-        self.gamma_per_day
+    fn removal_rate(&self) -> f64 {
+        self.gamma_per_day + self.mu_per_day
     }
 
     fn fastest_rate(&self, beta_per_day: f64) -> f64 {
-        // Susceptibles empty at up to beta per day and infected at gamma per
-        // day; no state of the model decays faster than the larger of the two.
-        beta_per_day.max(self.gamma_per_day)
+        if self.mu_per_day == 0.0 {
+            // Susceptibles empty at up to beta per day and infected at gamma
+            // per day; no state of the model decays faster than the larger of
+            // the two.
+            return beta_per_day.max(self.gamma_per_day);
+        }
+        // With births and deaths the recovered return to the susceptible
+        // pool, as under waning, so this is the SIRS limit with omega = 0
+        // and mu counted in both outflows. Measured; see
+        // `tests/stability_evidence_tests.rs`.
+        beta_per_day + self.gamma_per_day + 2.0 * self.mu_per_day
     }
 
     fn to_array(state: &SirState) -> [f64; 4] {
@@ -240,7 +254,7 @@ impl Model<4> for SirParameters {
         beta_per_day: f64,
         vaccination_rate: f64,
         population: f64,
-        [susceptible, infected, _, _]: [f64; 4],
+        [susceptible, infected, recovered, _]: [f64; 4],
     ) -> [f64; 4] {
         // Dividing first avoids multiplying two large population values.
         let infection_flow = beta_per_day * (susceptible / population) * infected;
@@ -248,10 +262,14 @@ impl Model<4> for SirParameters {
         // Vaccination moves susceptibles straight to the recovered compartment;
         // it is not an infection, so the cumulative count ignores it.
         let vaccination_flow = vaccination_rate * susceptible;
+        // Births enter the susceptible compartment at mu * N and every
+        // compartment loses mu times its size, so the total stays N. A birth
+        // is not an infection, so the cumulative count ignores it.
+        let mu = self.mu_per_day;
         [
-            -infection_flow - vaccination_flow,
-            infection_flow - recovery_flow,
-            recovery_flow + vaccination_flow,
+            -infection_flow - vaccination_flow + mu * (population - susceptible),
+            infection_flow - recovery_flow - mu * infected,
+            recovery_flow + vaccination_flow - mu * recovered,
             infection_flow,
         ]
     }
@@ -265,17 +283,37 @@ impl Model<4> for SirParameters {
         metrics: &mut EpidemicMetrics,
         initial: &SirState,
         population: f64,
-        _final_multiplier: f64,
-        _final_vaccination_rate: f64,
+        final_multiplier: f64,
+        final_vaccination_rate: f64,
     ) {
+        let (gamma_per_day, mu_per_day) = (self.gamma_per_day, self.mu_per_day);
         let r0 = metrics.basic_reproduction_number;
         metrics.herd_immunity_threshold = Some(herd_immunity_threshold(r0));
-        metrics.final_size_fraction = Some(final_size_fraction(
-            initial.susceptible,
-            initial.infected,
-            population,
-            r0,
-        ));
+        if mu_per_day == 0.0 {
+            metrics.final_size_fraction = Some(final_size_fraction(
+                initial.susceptible,
+                initial.infected,
+                population,
+                r0,
+            ));
+            return;
+        }
+        // With births the infection does not burn out, so there is no final
+        // size but an endemic equilibrium: S* = N / R0, and the recovered
+        // balance mu * R* = gamma * I* + nu * S* with R* = N - S* - I* gives
+        // I* / N = (mu * (1 - 1/R0) - nu / R0) / (mu + gamma). When that is
+        // not positive the infection dies out, and with nobody infected at
+        // the start it can never take hold. R0 is scaled by the multiplier,
+        // and nu is the vaccination rate, the run ends under.
+        let effective_r0 = r0 * final_multiplier;
+        let herd = herd_immunity_threshold(effective_r0);
+        metrics.endemic_prevalence = Some(if initial.infected > 0.0 && herd > 0.0 {
+            ((herd * mu_per_day - final_vaccination_rate / effective_r0)
+                / (mu_per_day + gamma_per_day))
+                .max(0.0)
+        } else {
+            0.0
+        });
     }
 }
 
@@ -296,6 +334,7 @@ mod tests {
         let parameters = SirParameters {
             beta_per_day: 0.0,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         };
         assert_eq!(parameters.validate(), Ok(()));
         assert_eq!(VALID_STATE.initial_population(), Ok(1000.0));
@@ -307,6 +346,7 @@ mod tests {
             let parameters = SirParameters {
                 beta_per_day,
                 gamma_per_day: 0.1,
+                mu_per_day: 0.0,
             };
             assert_eq!(
                 parameters.validate(),
@@ -324,6 +364,7 @@ mod tests {
             let parameters = SirParameters {
                 beta_per_day: 0.3,
                 gamma_per_day,
+                mu_per_day: 0.0,
             };
             assert_eq!(
                 parameters.validate(),
@@ -400,6 +441,7 @@ mod tests {
         let parameters = SirParameters {
             beta_per_day: 0.3,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         };
         // Whole and fractional step counts, including quotients that round
         // across a whole number, with several recording intervals.

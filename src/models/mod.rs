@@ -31,8 +31,11 @@ pub(crate) trait Model<const N: usize> {
     fn population(state: &Self::State) -> Result<f64, SimulationError>;
     /// Transmission rate in inverse days.
     fn beta(&self) -> f64;
-    /// Recovery rate in inverse days.
-    fn gamma(&self) -> f64;
+    /// The denominator of `R0 = beta / removal_rate`: the rate at which an
+    /// infection stops producing new ones, counting deaths and, where there
+    /// is an exposed compartment, the exposed who die before becoming
+    /// infectious.
+    fn removal_rate(&self) -> f64;
     /// Fastest rate at which any state of the model can decay when the
     /// transmission rate is `beta`; sets the stability limit.
     fn fastest_rate(&self, beta: f64) -> f64;
@@ -102,7 +105,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         validation::stable_step(fixed.step_days.min(settings.duration_days()), limiting_rate)?;
     }
     // Checked now so that an unusable R0 is reported before any integration.
-    basic_reproduction_number(model.beta(), model.gamma())?;
+    basic_reproduction_number(model.beta(), model.removal_rate())?;
 
     let final_multiplier = settings.final_multiplier();
     let varies_transmission = settings.varies_transmission();
@@ -146,7 +149,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         &output.trajectory,
         population,
         model.beta(),
-        model.gamma(),
+        model.removal_rate(),
         M::infectious,
     )?;
     model.model_metrics(

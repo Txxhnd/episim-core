@@ -6,6 +6,7 @@ const PARAMETERS: SeirParameters = SeirParameters {
     beta_per_day: 0.5,
     sigma_per_day: 0.2,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const INITIAL: SeirState = SeirState {
@@ -80,6 +81,7 @@ fn seir_beta_zero_matches_analytical_exposed_and_infected_solution() {
         beta_per_day: 0.0,
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial = SeirState {
         susceptible: 850.0,
@@ -139,6 +141,7 @@ fn seir_cumulative_infections_equal_the_drop_in_susceptibles() {
             beta_per_day,
             sigma_per_day,
             gamma_per_day,
+            mu_per_day: 0.0,
         };
         let result = simulate_seir(parameters, INITIAL, settings(200.0, 0.25)).unwrap();
         assert_eq!(result.trajectory[0].cumulative_infections, 0.0);
@@ -272,6 +275,7 @@ fn seir_rejects_step_too_large_for_stable_integration() {
             beta_per_day,
             sigma_per_day,
             gamma_per_day,
+            mu_per_day: 0.0,
         };
         simulate_seir(parameters, INITIAL, settings(10.0, step))
     };
@@ -297,6 +301,7 @@ fn seir_rejects_step_too_large_for_the_coupled_exposed_and_infected_rate() {
             beta_per_day: rate,
             sigma_per_day: rate,
             gamma_per_day: rate,
+            mu_per_day: 0.0,
         };
         simulate_seir(parameters, INITIAL, settings(10.0, step))
     };
@@ -326,6 +331,7 @@ fn seir_rejects_subcritical_outbreak_that_a_coarse_step_would_inflate() {
         beta_per_day: 1.0,
         sigma_per_day: 0.25,
         gamma_per_day: 2.78,
+        mu_per_day: 0.0,
     };
     let initial = SeirState {
         susceptible: 800.0,
@@ -361,6 +367,7 @@ fn seir_reports_metric_overflow_before_integrating() {
         beta_per_day: 10.0,
         sigma_per_day: 0.2,
         gamma_per_day: f64::MIN_POSITIVE,
+        mu_per_day: 0.0,
     };
     assert_eq!(
         simulate_seir(parameters, INITIAL, settings(1e9, 0.1)).unwrap_err(),
@@ -578,6 +585,7 @@ fn seir_stability_decision_does_not_depend_on_the_time_unit() {
             beta_per_day: scale,
             sigma_per_day: scale,
             gamma_per_day: scale,
+            mu_per_day: 0.0,
         };
         let run =
             |step: f64| simulate_seir(parameters, initial, settings(step / scale, step / scale));

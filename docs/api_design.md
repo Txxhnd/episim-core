@@ -97,7 +97,7 @@ Handling an error by group:
 ```rust
 use episim_core::{SimulationError, SimulationSettings, SirParameters, SirState, simulate_sir};
 
-let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.0 };
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.0, mu_per_day: 0.0 };
 let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 let settings = SimulationSettings::new(160.0, 0.25).expect("valid settings");
 

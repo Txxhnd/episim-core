@@ -47,6 +47,7 @@ fn main() -> Result<(), SimulationError> {
     let parameters = SirParameters {
         beta_per_day: 0.3,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let initial_state = SirState {
         susceptible: 990.0,
@@ -98,7 +99,7 @@ use episim_core::{
     simulate_sir,
 };
 
-let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 
 // Contacts at 40% from day 20, back to normal from day 50.
@@ -123,7 +124,7 @@ use episim_core::{
     simulate_sir,
 };
 
-let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 
 // 2% of susceptibles vaccinated a day from day 10.
@@ -154,7 +155,7 @@ use episim_core::{
     simulate_sir,
 };
 
-let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 
 // 160 days, one observation a day, and a lockdown from day 20.3 to day 50.7.
@@ -201,7 +202,7 @@ from the parameters:
 ```rust
 use episim_core::{SimulationError, SimulationSettings, SirParameters, SirState, simulate_sir};
 
-let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1 };
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
 let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
 let result = simulate_sir(parameters, initial_state, SimulationSettings::new(160.0, 0.25)?)?;
 
@@ -275,6 +276,7 @@ use episim_core::{
 let parameters = SirParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 let initial_state = SirState {
     susceptible: 990.0,

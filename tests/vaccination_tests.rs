@@ -8,6 +8,7 @@ use episim_core::{
 const SIR: SirParameters = SirParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const SIR0: SirState = SirState {
@@ -20,6 +21,7 @@ const SEIR: SeirParameters = SeirParameters {
     beta_per_day: 0.3,
     sigma_per_day: 0.2,
     gamma_per_day: 0.1,
+    mu_per_day: 0.0,
 };
 
 const SEIR0: SeirState = SeirState {
@@ -43,6 +45,7 @@ const SIRS: SirsParameters = SirsParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
     omega_per_day: 0.01,
+    mu_per_day: 0.0,
 };
 
 const SEIRS: SeirsParameters = SeirsParameters {
@@ -50,6 +53,7 @@ const SEIRS: SeirsParameters = SeirsParameters {
     sigma_per_day: 0.2,
     gamma_per_day: 0.1,
     omega_per_day: 0.01,
+    mu_per_day: 0.0,
 };
 
 /// Everyone susceptible and nobody infected, so only vaccination and waning move people.
@@ -163,6 +167,7 @@ fn vaccination_alone_empties_susceptibles_exponentially() {
     let sir = SirParameters {
         beta_per_day: 0.0,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let result = simulate_sir(sir, SIR_ALL_SUSCEPTIBLE, with()).unwrap();
     for observation in &result.trajectory {
@@ -183,6 +188,7 @@ fn vaccination_alone_empties_susceptibles_exponentially() {
         beta_per_day: 0.0,
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
+        mu_per_day: 0.0,
     };
     let result = simulate_seir(seir, SEIR_ALL_SUSCEPTIBLE, with()).unwrap();
     for observation in &result.trajectory {
@@ -206,6 +212,7 @@ fn waning_and_vaccination_settle_to_their_balance() {
         beta_per_day: 0.0,
         gamma_per_day: 0.1,
         omega_per_day: omega,
+        mu_per_day: 0.0,
     };
     let result = simulate_sirs(sirs, SIR_ALL_SUSCEPTIBLE, with()).unwrap();
     for observation in &result.trajectory {
@@ -223,6 +230,7 @@ fn waning_and_vaccination_settle_to_their_balance() {
         sigma_per_day: 0.2,
         gamma_per_day: 0.1,
         omega_per_day: omega,
+        mu_per_day: 0.0,
     };
     let result = simulate_seirs(seirs, SEIR_ALL_SUSCEPTIBLE, with()).unwrap();
     for observation in &result.trajectory {
@@ -315,6 +323,7 @@ fn stability_limit_rejects_a_step_that_vaccinates_most_of_the_population_inaccur
         beta_per_day: 0.008038328867017252,
         gamma_per_day: 0.1550932250794995,
         omega_per_day: 0.29745673276808854,
+        mu_per_day: 0.0,
     };
     let initial = SirState {
         susceptible: 343.19838227169055,

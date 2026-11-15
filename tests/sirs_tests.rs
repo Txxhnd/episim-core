@@ -7,6 +7,7 @@ const PARAMETERS: SirsParameters = SirsParameters {
     beta_per_day: 0.3,
     gamma_per_day: 0.1,
     omega_per_day: 0.01,
+    mu_per_day: 0.0,
 };
 
 const INITIAL: SirState = SirState {
@@ -24,6 +25,7 @@ fn parameters(beta_per_day: f64, gamma_per_day: f64, omega_per_day: f64) -> Sirs
         beta_per_day,
         gamma_per_day,
         omega_per_day,
+        mu_per_day: 0.0,
     }
 }
 
@@ -36,6 +38,7 @@ fn sirs_without_waning_is_sir() {
         SirParameters {
             beta_per_day: 0.3,
             gamma_per_day: 0.1,
+            mu_per_day: 0.0,
         },
         INITIAL,
         settings(160.0, 0.25),
