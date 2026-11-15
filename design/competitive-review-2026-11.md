@@ -167,6 +167,44 @@ Gaps against the wider field:
    and teaching tool, as the product document intends, not as a widely used
    dependency.
 
+## Update for 0.3.0 (2026-11-15)
+
+The review above describes 0.2.0 and is kept as written. Version 0.3.0
+changes three cells of the comparison table's `episim-core` column:
+
+| Row | `episim-core` 0.3.0 |
+|---|---|
+| Integrator | fixed-step RK4 by default; an opt-in adaptive Dormand–Prince 5(4) solver |
+| Accuracy control | with the adaptive solver, a relative and an absolute tolerance on each step's error estimate; with RK4, as before |
+| Interventions over time | piecewise multiplier on `beta`, and a piecewise vaccination rate for SIR, SEIR, SIRS and SEIRS |
+
+**Closed since the review:**
+
+- Accuracy control, "the main technical gap". The adaptive solver chooses
+  its own steps, and its schedule changes may fall on any day.
+- Vaccination as a process: a scheduled rate that moves susceptibles to
+  the recovered compartment.
+
+**Limits of what closed:**
+
+- The adaptive solver is not faster than RK4 at equal accuracy; see
+  `docs/architecture.md`. It controls the error of each step, not of the
+  whole run.
+- Vaccination has no separate compartment, no efficacy below 100% and no
+  fixed number of doses per day.
+
+**Gaps that remain against the tools in the comparison table:**
+
+- age or contact structure (`{epidemics}`, epydemix, EpiModel's two
+  groups);
+- smoothly varying parameters such as seasonality;
+- births and deaths;
+- vaccination detail, as in the published models `{epidemics}` ships;
+- stochastic and agent-based models and fitting to data, which stay out of
+  scope by decision.
+
+The other libraries were not read again for this update.
+
 ## Sources
 
 - crates.io search and crate API, queried 2026-11-14; crate sources from
