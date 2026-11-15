@@ -39,14 +39,22 @@
 //! for runs with a vaccination schedule, for every model but SIS, which
 //! rejects vaccination; see its comment.
 //!
+//! Three more ignored tests, `adaptive_evidence`,
+//! `adaptive_evidence_with_schedules` and `adaptive_evidence_with_vaccination`,
+//! keep the evidence for the adaptive solver: the same configurations, run
+//! adaptively at the default tolerances with one record a day, against RK4 at
+//! 1/64 day. Their schedule changes are moved half a day later, so that the
+//! solver must stop between two records; see `gather_adaptive`.
+//!
 //! A smaller sample is not kept in the normal suite: with 500 configurations
 //! it could not detect either a loosened limit or a missing coupled SEIR rate,
 //! while this one detects both.
 
 use episim_core::{
-    Observation, SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationSettings,
-    SirParameters, SirState, SirsParameters, SisParameters, SisState, TransmissionSchedule,
-    VaccinationSchedule, simulate_seir, simulate_seirs, simulate_sir, simulate_sirs, simulate_sis,
+    Observation, SeirParameters, SeirState, SeirsParameters, SimulationError, SimulationResult,
+    SimulationSettings, SirParameters, SirState, SirsParameters, SisParameters, SisState,
+    TransmissionSchedule, VaccinationSchedule, simulate_seir, simulate_seirs, simulate_sir,
+    simulate_sirs, simulate_sis,
 };
 
 const POPULATION: f64 = 1000.0;
@@ -695,8 +703,11 @@ struct VaccinatedDraw {
     omega: f64,
     duration: f64,
     schedule: VaccinationSchedule,
+    /// The two `(day, value)` changes the schedule was built from.
+    changes: [(f64, f64); 2],
     sir0: SirState,
     seir0: SeirState,
+    sis0: SisState,
 }
 
 fn draw_vaccinated(
@@ -720,11 +731,11 @@ fn draw_vaccinated(
     let omega = (omega_generator.unit() * 2.1).max(1e-3);
     let first_change = (schedule_generator.unit() * duration).floor();
     let second_change = first_change + 1.0 + (schedule_generator.unit() * 40.0).floor();
-    let schedule = VaccinationSchedule::new(&[
+    let changes = [
         (first_change, schedule_generator.unit() * 2.0),
         (second_change, schedule_generator.unit() * 2.0),
-    ])
-    .unwrap();
+    ];
+    let schedule = VaccinationSchedule::new(&changes).unwrap();
 
     let total = a + b + c;
     let sir0 = SirState {
@@ -739,6 +750,10 @@ fn draw_vaccinated(
         infected: POPULATION * b / total,
         recovered: POPULATION * c / total,
     };
+    let sis0 = SisState {
+        susceptible: POPULATION * a / (a + b),
+        infected: POPULATION * b / (a + b),
+    };
     VaccinatedDraw {
         beta,
         sigma,
@@ -746,8 +761,10 @@ fn draw_vaccinated(
         omega,
         duration,
         schedule,
+        changes,
         sir0,
         seir0,
+        sis0,
     }
 }
 
@@ -869,4 +886,421 @@ fn stability_evidence_with_vaccination() {
         "{evidence:?}"
     );
     assert!(evidence.flagged.is_empty(), "{:#?}", evidence.flagged);
+}
+
+/// What one adaptive run did wrong, if anything.
+struct AdaptiveCheck {
+    /// An entry moved against the exact flow over a recorded interval, or a
+    /// recorded entry misses the fine run by more than 0.1 N.
+    flagged: bool,
+    /// Largest difference from the fine run over all recorded entries, as a
+    /// fraction of N.
+    largest_difference: f64,
+}
+
+/// Compares an adaptive run with a fine fixed-step run that records the same
+/// times. Every observation of the adaptive run that falls between two of its
+/// steps is interpolated, so this is also what checks the interpolation.
+///
+/// `local(state, start day, interval)` is the exact flow over one recorded
+/// interval with the parameters in force at its start. An interval that
+/// contains a day of `change_days` is not a constant-parameter run, so the
+/// direction rule skips it; the comparison with the fine run still covers it.
+fn check_adaptive_run<S: Copy, const K: usize>(
+    run: &[Observation<S>],
+    fine: &[Observation<S>],
+    change_days: &[f64],
+    entries: fn(&Observation<S>) -> [f64; K],
+    local: impl Fn(S, f64, f64) -> Result<Vec<Observation<S>>, SimulationError>,
+) -> AdaptiveCheck {
+    assert_eq!(run.len(), fine.len());
+    let mut largest_difference = 0.0_f64;
+    for (observation, reference) in run.iter().zip(fine) {
+        assert_eq!(observation.time_days, reference.time_days);
+        let (values, exact) = (entries(observation), entries(reference));
+        for entry in 0..K {
+            largest_difference =
+                largest_difference.max((values[entry] - exact[entry]).abs() / POPULATION);
+        }
+    }
+    let wrong_direction = run.windows(2).any(|pair| {
+        let (start, end) = (pair[0].time_days, pair[1].time_days);
+        if change_days.iter().any(|&day| start < day && day < end) {
+            return false;
+        }
+        // A start with a tolerated negative value is not a valid state.
+        let Ok(exact) = local(pair[0].state, start, end - start) else {
+            return false;
+        };
+        let exact: Vec<_> = exact.iter().map(entries).collect();
+        against_exact_flow(entries(&pair[0]), entries(&pair[1]), &exact)
+    });
+    AdaptiveCheck {
+        flagged: wrong_direction || largest_difference > MAX_INCIDENCE_ERROR,
+        largest_difference,
+    }
+}
+
+/// At most this many flagged and failed runs are kept with their details.
+const KEPT_LINES: usize = 20;
+
+#[derive(Debug, Default)]
+struct AdaptiveEvidence {
+    /// Runs per model that completed: SIR, SEIR, SIS, SIRS, SEIRS.
+    completed: [u32; 5],
+    /// Runs per model that are qualitatively wrong, and the first of them.
+    flagged: [u32; 5],
+    flagged_lines: Vec<String>,
+    /// Runs per model that returned an error, and the first of them. State
+    /// checks are enforced inside the library, so an error is a failed check.
+    failed: [u32; 5],
+    failed_lines: Vec<String>,
+    /// Largest difference from the fine run, as a fraction of N, per model,
+    /// and the run it occurred in.
+    largest_difference: [f64; 5],
+    largest_difference_run: [String; 5],
+    accepted_steps: u64,
+    rejected_steps: u64,
+    /// Draws whose fine reference run failed; not evidence about the solver.
+    skipped: u32,
+}
+
+const MODELS: [&str; 5] = ["SIR", "SEIR", "SIS", "SIRS", "SEIRS"];
+
+/// Runs one model adaptively at the default tolerances with daily records,
+/// and again with RK4 at 1/64 day recording the same times, and tallies the
+/// comparison. `attach` adds the draw's schedule, if any, to both.
+#[allow(clippy::too_many_arguments)]
+fn adaptive_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize>(
+    evidence: &mut AdaptiveEvidence,
+    index: usize,
+    simulate: fn(P, S, SimulationSettings) -> Result<SimulationResult<S>, SimulationError>,
+    parameters: P,
+    initial: S,
+    duration: f64,
+    attach: &dyn Fn(SimulationSettings) -> SimulationSettings,
+    changes: &[(f64, f64)],
+    entries: fn(&Observation<S>) -> [f64; K],
+    local: &dyn Fn(S, f64, f64) -> Result<Vec<Observation<S>>, SimulationError>,
+) {
+    let describe = || {
+        format!(
+            "{} {parameters:?} {initial:?} changes {changes:?} duration {duration}",
+            MODELS[index]
+        )
+    };
+    let fine = SimulationSettings::new(duration, 1.0 / 64.0)
+        .unwrap()
+        .with_record_every(64)
+        .unwrap();
+    let Ok(fine) = simulate(parameters, initial, attach(fine)) else {
+        evidence.skipped += 1;
+        return;
+    };
+    let adaptive = SimulationSettings::adaptive(duration, 1.0).unwrap();
+    let run = match simulate(parameters, initial, attach(adaptive)) {
+        Ok(run) => run,
+        Err(error) => {
+            evidence.failed[index] += 1;
+            if evidence.failed_lines.len() < KEPT_LINES {
+                evidence
+                    .failed_lines
+                    .push(format!("{error:?}: {}", describe()));
+            }
+            return;
+        }
+    };
+    evidence.completed[index] += 1;
+    evidence.accepted_steps += run.diagnostics.steps_executed as u64;
+    evidence.rejected_steps += run.diagnostics.rejected_steps as u64;
+    let change_days: Vec<f64> = changes.iter().map(|&(day, _)| day).collect();
+    let check = check_adaptive_run(
+        &run.trajectory,
+        &fine.trajectory,
+        &change_days,
+        entries,
+        local,
+    );
+    if check.largest_difference > evidence.largest_difference[index] {
+        evidence.largest_difference[index] = check.largest_difference;
+        evidence.largest_difference_run[index] = describe();
+    }
+    if check.flagged {
+        evidence.flagged[index] += 1;
+        if evidence.flagged_lines.len() < KEPT_LINES {
+            evidence.flagged_lines.push(format!(
+                "largest difference {:.3e} N: {}",
+                check.largest_difference,
+                describe()
+            ));
+        }
+    }
+}
+
+/// Which schedule an adaptive evidence run carries.
+#[derive(Clone, Copy, PartialEq)]
+enum Scheduled {
+    Nothing,
+    Transmission,
+    Vaccination,
+}
+
+/// The stability evidence for the adaptive solver: `configurations` draws of
+/// `draw_vaccinated`, whose rates, durations and initial states are those of
+/// `gather` (generators 42 and 7), each run adaptively at the default
+/// tolerances with one record a day and compared with RK4 at 1/64 day.
+///
+/// With a schedule, the draw's two changes are used as transmission
+/// multipliers or as vaccination rates, both in `[0, 2)`, and **every change
+/// day is moved half a day later**. It then falls inside a recording
+/// interval and off the one-day grid, so the solver must stop between two
+/// records, while a day of `k + 0.5` is still on the fine run's grid. SIS
+/// rejects vaccination and is left out of that case.
+///
+/// No draw is rejected for stability: an adaptive run has no step to reject.
+/// Every run must complete, pass the state checks enforced in the library on
+/// accepted steps and on interpolated observations, and stay unflagged.
+fn gather_adaptive(configurations: u32, scheduled: Scheduled) -> AdaptiveEvidence {
+    let mut generator = Generator(42);
+    let mut omega_generator = Generator(7);
+    let mut schedule_generator = Generator(match scheduled {
+        Scheduled::Transmission => 11,
+        _ => 13,
+    });
+    let mut evidence = AdaptiveEvidence::default();
+    for _ in 0..configurations {
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
+        );
+        let duration = draw.duration;
+        let changes: Vec<(f64, f64)> = match scheduled {
+            Scheduled::Nothing => Vec::new(),
+            _ => draw
+                .changes
+                .iter()
+                .map(|&(day, value)| (day + 0.5, value))
+                .collect(),
+        };
+        let transmission = (scheduled == Scheduled::Transmission)
+            .then(|| TransmissionSchedule::new(&changes).unwrap());
+        let vaccination = (scheduled == Scheduled::Vaccination)
+            .then(|| VaccinationSchedule::new(&changes).unwrap());
+        let attach = |settings: SimulationSettings| {
+            let settings = match &transmission {
+                Some(schedule) => settings
+                    .with_transmission_schedule(schedule.clone())
+                    .unwrap(),
+                None => settings,
+            };
+            match &vaccination {
+                Some(schedule) => settings
+                    .with_vaccination_schedule(schedule.clone())
+                    .unwrap(),
+                None => settings,
+            }
+        };
+        // Parameters in force on a day: beta scaled by the multiplier, and
+        // the settings of a one-interval run at the vaccination rate.
+        let multiplier_at = |day: f64| {
+            transmission
+                .as_ref()
+                .map_or(1.0, |schedule| schedule.multiplier_at(day))
+        };
+        let local_settings = |start: f64, step: f64| {
+            let settings = SimulationSettings::new(step, step / 64.0).unwrap();
+            match &vaccination {
+                Some(schedule) => settings
+                    .with_vaccination_schedule(
+                        VaccinationSchedule::new(&[(0.0, schedule.rate_at(start))]).unwrap(),
+                    )
+                    .unwrap(),
+                None => settings,
+            }
+        };
+
+        let sir = |multiplier: f64| SirParameters {
+            beta_per_day: draw.beta * multiplier,
+            gamma_per_day: draw.gamma,
+        };
+        adaptive_row(
+            &mut evidence,
+            0,
+            simulate_sir,
+            sir(1.0),
+            draw.sir0,
+            duration,
+            &attach,
+            &changes,
+            sir_entries,
+            &|state, start, step| {
+                simulate_sir(
+                    sir(multiplier_at(start)),
+                    state,
+                    local_settings(start, step),
+                )
+                .map(|result| result.trajectory)
+            },
+        );
+        let seir = |multiplier: f64| SeirParameters {
+            beta_per_day: draw.beta * multiplier,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
+        };
+        adaptive_row(
+            &mut evidence,
+            1,
+            simulate_seir,
+            seir(1.0),
+            draw.seir0,
+            duration,
+            &attach,
+            &changes,
+            seir_entries,
+            &|state, start, step| {
+                simulate_seir(
+                    seir(multiplier_at(start)),
+                    state,
+                    local_settings(start, step),
+                )
+                .map(|result| result.trajectory)
+            },
+        );
+        if scheduled != Scheduled::Vaccination {
+            let sis = |multiplier: f64| SisParameters {
+                beta_per_day: draw.beta * multiplier,
+                gamma_per_day: draw.gamma,
+            };
+            adaptive_row(
+                &mut evidence,
+                2,
+                simulate_sis,
+                sis(1.0),
+                draw.sis0,
+                duration,
+                &attach,
+                &changes,
+                sis_entries,
+                &|state, start, step| {
+                    simulate_sis(
+                        sis(multiplier_at(start)),
+                        state,
+                        local_settings(start, step),
+                    )
+                    .map(|result| result.trajectory)
+                },
+            );
+        }
+        let sirs = |multiplier: f64| SirsParameters {
+            beta_per_day: draw.beta * multiplier,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
+        };
+        adaptive_row(
+            &mut evidence,
+            3,
+            simulate_sirs,
+            sirs(1.0),
+            draw.sir0,
+            duration,
+            &attach,
+            &changes,
+            sir_entries,
+            &|state, start, step| {
+                simulate_sirs(
+                    sirs(multiplier_at(start)),
+                    state,
+                    local_settings(start, step),
+                )
+                .map(|result| result.trajectory)
+            },
+        );
+        let seirs = |multiplier: f64| SeirsParameters {
+            beta_per_day: draw.beta * multiplier,
+            sigma_per_day: draw.sigma,
+            gamma_per_day: draw.gamma,
+            omega_per_day: draw.omega,
+        };
+        adaptive_row(
+            &mut evidence,
+            4,
+            simulate_seirs,
+            seirs(1.0),
+            draw.seir0,
+            duration,
+            &attach,
+            &changes,
+            seir_entries,
+            &|state, start, step| {
+                simulate_seirs(
+                    seirs(multiplier_at(start)),
+                    state,
+                    local_settings(start, step),
+                )
+                .map(|result| result.trajectory)
+            },
+        );
+    }
+    evidence
+}
+
+/// Prints the evidence, then requires that no run failed or was flagged and
+/// that nearly every draw of every model in `models` completed.
+fn report_adaptive(label: &str, evidence: &AdaptiveEvidence, models: &[usize]) {
+    for &model in models {
+        println!(
+            "{label}: {} completed {}, flagged {}, failed {}, largest difference {:.1e} N",
+            MODELS[model],
+            evidence.completed[model],
+            evidence.flagged[model],
+            evidence.failed[model],
+            evidence.largest_difference[model]
+        );
+        println!("  in {}", evidence.largest_difference_run[model]);
+    }
+    println!(
+        "{label}: rejected steps / accepted steps = {:.4}, fine runs skipped: {}",
+        evidence.rejected_steps as f64 / evidence.accepted_steps as f64,
+        evidence.skipped
+    );
+    assert!(
+        evidence.failed.iter().all(|&count| count == 0),
+        "{:#?}",
+        evidence.failed_lines
+    );
+    assert!(
+        evidence.flagged.iter().all(|&count| count == 0),
+        "{:#?}",
+        evidence.flagged_lines
+    );
+    // Enough completed runs per model that a pass means something.
+    assert!(
+        models
+            .iter()
+            .all(|&model| evidence.completed[model] >= 240_000),
+        "{:?}",
+        evidence.completed
+    );
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence() {
+    let evidence = gather_adaptive(250_000, Scheduled::Nothing);
+    report_adaptive("adaptive", &evidence, &[0, 1, 2, 3, 4]);
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence_with_schedules() {
+    let evidence = gather_adaptive(250_000, Scheduled::Transmission);
+    report_adaptive("adaptive with schedules", &evidence, &[0, 1, 2, 3, 4]);
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence_with_vaccination() {
+    let evidence = gather_adaptive(250_000, Scheduled::Vaccination);
+    report_adaptive("adaptive with vaccination", &evidence, &[0, 1, 3, 4]);
 }
