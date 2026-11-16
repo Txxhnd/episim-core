@@ -4,7 +4,12 @@ All notable changes to this project are recorded in this file. The format
 follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the
 project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-11-16
+
+Births and deaths, seasonal forcing, vaccine models, doses per day, and
+grouped SIR and SEIR. Under Cargo's rules for 0.x versions this release may
+change the public API; the two breaking changes are marked below. Seasonal
+forcing, dose schedules and the grouped models need the adaptive solver.
 
 ### Added
 
