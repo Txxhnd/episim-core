@@ -132,6 +132,14 @@ types (which hold vectors, so they are `Clone` but not `Copy`, and the
 functions take them by reference), `GroupedObservation`, `GroupMetrics`,
 `GroupedSimulationResult`, and `simulate_grouped_*` and
 `estimate_grouped_*_step_error`. Nothing existing changes.
+
+Version 0.4 adds `DoseSchedule`, attached with the fallible
+`SimulationSettings::with_dose_schedule` (adaptive settings only), the
+errors `ConflictingVaccinationSchedules` and `DosesNeedAdaptiveStep`, and two
+diagnostics fields, `vaccination_depletions` and
+`first_vaccination_depletion_day`. The private derivative of every model
+gains a doses argument; nothing public breaks.
+
 Version 0.4 adds the vaccine models SIRV, SEIRV, SIRSV and SEIRSV: four
 parameter types, `SirvState` and `SeirvState`, and a `simulate_*` and
 `estimate_*_step_error` function for each. Nothing existing changes.

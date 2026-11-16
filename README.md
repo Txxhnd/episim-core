@@ -251,6 +251,29 @@ for (group, metrics) in ["children", "adults"].iter().zip(&result.group_metrics)
 
 `cargo run --example age_groups` shows why the orientation matters.
 
+### Doses per day
+
+A `DoseSchedule` gives a number of doses a day to the susceptibles, rather
+than a fraction of them. The campaign stops exactly when the susceptibles
+run out, and stays stopped until the schedule's next change. Dose schedules
+need the adaptive solver.
+
+```rust
+use episim_core::{
+    DoseSchedule, SimulationError, SimulationSettings, SirParameters, SirState, simulate_sir,
+};
+
+let parameters = SirParameters { beta_per_day: 0.3, gamma_per_day: 0.1, mu_per_day: 0.0 };
+let initial_state = SirState { susceptible: 990.0, infected: 10.0, recovered: 0.0 };
+// 16.5 doses a day from day 0.
+let settings = SimulationSettings::adaptive(160.0, 1.0)?
+    .with_dose_schedule(DoseSchedule::new(&[(0.0, 16.5)])?)?;
+let result = simulate_sir(parameters, initial_state, settings)?;
+let day = result.diagnostics.first_vaccination_depletion_day.unwrap();
+assert!((day - 39.17).abs() < 0.01); // the susceptibles ran out on day 39
+# Ok::<(), SimulationError>(())
+```
+
 ### Vaccine efficacy
 
 SIRV, SEIRV, SIRSV and SEIRSV add a vaccinated compartment `V`. The
@@ -388,9 +411,9 @@ agent-based models, ageing between groups, parameter fitting, or estimation
 of `Rt` from case data. Grouped models have no per-group vaccination, no
 births and deaths, and no fixed-step solver. Only the transmission rate can vary smoothly, by a seasonal
 forcing, and only with the adaptive solver.
-Interventions are modelled only as step changes in the transmission rate
-and in a per-capita vaccination rate; there is no fixed number of doses per
-day. Vaccine efficacy below 100% is leaky only (a reduction in
+Interventions are modelled as step changes in the transmission rate, in a
+per-capita vaccination rate, or in a number of doses per day (adaptive
+solver only; doses go to susceptibles only). Vaccine efficacy below 100% is leaky only (a reduction in
 susceptibility), in the vaccine models. Births and deaths
 share one rate, so the population cannot grow or shrink, and there are no
 deaths caused by the disease.

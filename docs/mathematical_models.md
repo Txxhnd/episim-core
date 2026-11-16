@@ -266,6 +266,24 @@ the end. `W` counts administrations, doses given; here every dose moves one
 susceptible person, but a model in which people could be vaccinated twice
 would count both doses. Without vaccination `W` is 0.
 
+**Doses per day.** A `DoseSchedule` replaces the per-capita flow `nu S`
+with a constant number of doses `d(t)` a day:
+
+```text
+dS/dt = ... - d(t)        dR/dt (or dV/dt) = ... + d(t)        dW/dt = d(t)
+```
+
+The doses go to susceptibles only: the optimistic allocation, in which no
+dose is wasted on people who are already immune. A constant flow would
+take `S` below 0, so the campaign stops exactly when the susceptibles run
+out (the day is reported as `first_vaccination_depletion_day`, and the
+number of such stops as `vaccination_depletions`). **Restart rule**: a
+campaign that has stopped stays stopped until the next change of the dose
+schedule, even if births or waning immunity bring new susceptibles; at that
+change the new number of doses applies again. A run takes a dose schedule
+or a vaccination schedule, not both, and under a dose schedule it reports
+no `final_size_fraction` and no `endemic_prevalence`.
+
 The metrics follow these rules under vaccination:
 
 | Metric | Under vaccination |

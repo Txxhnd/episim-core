@@ -79,7 +79,20 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   how far the simple `p e > 1 - 1/R0` threshold overstates protection. The
   vaccine models are new in this release, so the field is not a break.
 - Stability evidence for the vaccine models: two more ignored tests.
-  EVIDENCE-034
+  No run is flagged. Two accepted fixed-step SEIR-V runs end in
+  `NegativeCompartment`; every adaptive run completes, within 5.3e-6 N of
+  a run at rtol 1e-12.
+- Doses per day: `DoseSchedule` gives a number of doses a day to the
+  susceptibles. The campaign stops exactly when they run out (found within
+  the step) and stays stopped until the schedule's next change. Attached
+  with `SimulationSettings::with_dose_schedule`, adaptive settings only
+  (new error `DosesNeedAdaptiveStep`); not together with a vaccination
+  schedule (new error `ConflictingVaccinationSchedules`). The diagnostics
+  gain `vaccination_depletions` and `first_vaccination_depletion_day`. Every
+  dose counts in the cumulative vaccinations. Stability evidence: one more
+  ignored test of 250,000 draws for each of eight models; no run is
+  flagged or fails, and a campaign runs out in 5,134 (SIRS) to 185,694
+  (SEIR) of them.
 - `bindings/wasm/`: a working WebAssembly integration example (not
   published, not part of the crate's package) that wraps `simulate_sir` for
   JavaScript, with an options object in, typed arrays out and errors with

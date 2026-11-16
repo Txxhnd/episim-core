@@ -441,6 +441,46 @@ one record a day, and compared with RK4 at 1/64 day:
 Both tests together take about 15 minutes in release mode on the advisor's
 laptop.
 
+## Doses per day
+
+A dose campaign stops exactly when the susceptibles run out. The adaptive
+solver finds that moment within the step in which it happens: when an
+accepted step would leave the susceptibles below 0, the step is cut to the
+longest length that keeps them at or above 0 (by bisection on its length,
+to adjacent floating-point values), the campaign stops there, and the
+slope is evaluated afresh, as at a schedule change. The step size in use
+is kept for the next step. The design study measured that locating the end
+this way keeps the solver accurate (`design/030-vaccination-detail.md`,
+Q3); a switch inside the derivative instead failed the state checks.
+
+**Adaptive only.** `with_dose_schedule` rejects fixed-step settings with
+`DosesNeedAdaptiveStep`. A one-day RK4 step can miss a depletion inside a
+step: in one SIRS case the exact solution ran out of susceptibles on day
+8.85 and stopped the campaign, while RK4 kept them positive at every step
+end (lowest 0.85), kept vaccinating, and ended 0.9 N away. The restart rule
+turns such a miss into a different epidemic. The fixed-step evidence with
+this rule flagged 29 SIRS, 33 SEIRS, 1 SIRV and 4 SEIRSV runs of 35,922,
+68,405, 131,672 and 40,530 accepted.
+
+**Evidence.** `adaptive_evidence_with_doses` in
+`tests/stability_evidence_tests.rs` draws 250,000 configurations of each
+of SIR, SEIR, SIRS, SEIRS and the four vaccine models, with two dose
+changes of 0 to 100 doses a day on a population of 1,000, and compares the
+adaptive run at the default tolerances with the same run at rtol 1e-12:
+
+| Model | Completed | Flagged | Failed | Runs in which a campaign ran out |
+|---|---:|---:|---:|---:|
+| SIR | 250,000 | 0 | 0 | 165,248 |
+| SEIR | 250,000 | 0 | 0 | 185,694 |
+| SIRS | 250,000 | 0 | 0 | 5,134 |
+| SEIRS | 250,000 | 0 | 0 | 5,937 |
+| SIRV | 250,000 | 0 | 0 | 115,759 |
+| SEIRV | 250,000 | 0 | 0 | 135,163 |
+| SIRSV | 250,000 | 0 | 0 | 24,440 |
+| SEIRSV | 250,000 | 0 | 0 | 27,361 |
+
+No run is flagged or fails, in about 37 minutes in release mode.
+
 ## Vaccine models
 
 The vaccine models (SIRV, SEIRV, SIRSV, SEIRSV) take the stability limit of
@@ -473,7 +513,29 @@ one-day step against 1/64 day, with and without births and deaths. The
 adaptive tables run at the default tolerances, without and with seasonal
 forcing. "Failed" counts accepted runs that end in a state-check error.
 
-EVIDENCE-034-TABLE
+| Table | Model | Drawn | Accepted | Flagged | Failed | Largest difference |
+|---|---|---:|---:|---:|---:|---:|
+| fixed step | SIRV | 250,000 | 28,475 | 0 | 0 | — |
+| | SEIRV | 250,000 | 9,536 | 0 | 2 | — |
+| | SIRSV | 250,000 | 3,530 | 0 | 0 | — |
+| | SEIRSV | 2,000,000 | 5,224 | 0 | 0 | — |
+| fixed step, births and deaths | SIRV | 500,000 | 17,133 | 0 | 0 | — |
+| | SEIRV | 500,000 | 3,638 | 0 | 0 | — |
+| | SIRSV | 500,000 | 3,704 | 0 | 0 | — |
+| | SEIRSV | 4,000,000 | 5,305 | 0 | 0 | — |
+| adaptive | SIRV | 250,000 | 250,000 | 0 | 0 | 2.8e-6 N |
+| | SEIRV | 250,000 | 250,000 | 0 | 0 | 9.7e-7 N |
+| | SIRSV | 250,000 | 250,000 | 0 | 0 | 1.5e-6 N |
+| | SEIRSV | 250,000 | 250,000 | 0 | 0 | 1.1e-6 N |
+| adaptive, seasonal forcing | SIRV | 250,000 | 250,000 | 0 | 0 | 3.1e-6 N |
+| | SEIRV | 250,000 | 250,000 | 0 | 0 | 1.8e-6 N |
+| | SIRSV | 250,000 | 250,000 | 0 | 0 | 5.3e-6 N |
+| | SEIRSV | 250,000 | 250,000 | 0 | 0 | 1.9e-6 N |
+
+The two failed SEIR-V runs end in `NegativeCompartment` for the infected,
+as in the design study: an error, never a wrong result. Most fixed-step
+draws are rejected by the limit at a one-day step, which is why SEIRSV and
+the births table take more draws.
 
 ## Seasonal forcing
 
