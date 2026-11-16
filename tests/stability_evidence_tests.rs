@@ -56,15 +56,24 @@
 //! default tolerances and compared with the same run at rtol 1e-12; see
 //! `gather_forced`.
 //!
+//! Two more ignored tests, `stability_evidence_with_vaccine_models` and
+//! `adaptive_evidence_with_vaccine_models`, keep the evidence for SIRV,
+//! SEIRV, SIRSV and SEIRSV: the vaccination draws with a random efficacy,
+//! vaccine waning and initial vaccinated share, fixed-step with and without
+//! births and deaths, and adaptive with and without seasonal forcing; see
+//! `gather_vaccine_models`.
+//!
 //! A smaller sample is not kept in the normal suite: with 500 configurations
 //! it could not detect either a loosened limit or a missing coupled SEIR rate,
 //! while this one detects both.
 
 use episim_core::{
-    Observation, SeasonalForcing, SeirParameters, SeirState, SeirsParameters, SimulationError,
-    SimulationResult, SimulationSettings, SirParameters, SirState, SirsParameters, SisParameters,
-    SisState, TransmissionSchedule, VaccinationSchedule, simulate_seir, simulate_seirs,
-    simulate_sir, simulate_sirs, simulate_sis,
+    Observation, SeasonalForcing, SeirParameters, SeirState, SeirsParameters, SeirsvParameters,
+    SeirvParameters, SeirvState, SimulationError, SimulationResult, SimulationSettings,
+    SirParameters, SirState, SirsParameters, SirsvParameters, SirvParameters, SirvState,
+    SisParameters, SisState, TransmissionSchedule, VaccinationSchedule, simulate_seir,
+    simulate_seirs, simulate_seirsv, simulate_seirv, simulate_sir, simulate_sirs, simulate_sirsv,
+    simulate_sirv, simulate_sis,
 };
 
 const POPULATION: f64 = 1000.0;
@@ -1734,4 +1743,484 @@ fn stability_evidence_with_births_and_deaths() {
         "{evidence:?}"
     );
     assert!(evidence.flagged.is_empty(), "{:#?}", evidence.flagged);
+}
+
+/// SIRV and SIRSV compartments and both counts of an observation.
+fn sirv_entries(observation: &Observation<SirvState>) -> [f64; 6] {
+    let state = observation.state;
+    [
+        state.susceptible,
+        state.infected,
+        state.recovered,
+        state.vaccinated,
+        observation.cumulative_infections,
+        observation.cumulative_vaccinations,
+    ]
+}
+
+/// SEIRV and SEIRSV compartments and both counts of an observation.
+fn seirv_entries(observation: &Observation<SeirvState>) -> [f64; 7] {
+    let state = observation.state;
+    [
+        state.susceptible,
+        state.exposed,
+        state.infected,
+        state.recovered,
+        state.vaccinated,
+        observation.cumulative_infections,
+        observation.cumulative_vaccinations,
+    ]
+}
+
+const VACCINE_MODELS: [&str; 4] = ["SIRV", "SEIRV", "SIRSV", "SEIRSV"];
+
+#[derive(Debug, Default)]
+struct VaccineEvidence {
+    /// Runs the stability limit accepts and that complete, per model.
+    accepted: [u32; 4],
+    flagged: [u32; 4],
+    /// Runs the stability limit accepts that end in a state-check error:
+    /// an error, not a wrong result. Reported, not asserted.
+    failed: [u32; 4],
+    /// Adaptive tables: the largest difference from the reference, as a
+    /// fraction of N.
+    largest_difference: [f64; 4],
+    lines: Vec<String>,
+}
+
+/// One fixed-step row: step 1 day against 1/64 day with the draw's
+/// vaccination schedule, flagged per `scheduled_run_flagged`. A coarse run
+/// rejected with `TimeStepTooLarge` is not counted; any other error counts
+/// as failed.
+#[allow(clippy::too_many_arguments)]
+fn vaccine_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize>(
+    evidence: &mut VaccineEvidence,
+    index: usize,
+    simulate: fn(P, S, SimulationSettings) -> Result<SimulationResult<S>, SimulationError>,
+    parameters: P,
+    initial: S,
+    schedule: &VaccinationSchedule,
+    duration: f64,
+    entries: fn(&Observation<S>) -> [f64; K],
+) {
+    let with = |step: f64| {
+        SimulationSettings::new(duration, step)
+            .unwrap()
+            .with_vaccination_schedule(schedule.clone())
+            .unwrap()
+    };
+    let describe = || {
+        format!(
+            "{} {parameters:?} {initial:?} {schedule:?} duration {duration}",
+            VACCINE_MODELS[index]
+        )
+    };
+    let run = match simulate(parameters, initial, with(1.0)) {
+        Ok(run) => run,
+        Err(SimulationError::TimeStepTooLarge { .. }) => return,
+        Err(error) => {
+            evidence.failed[index] += 1;
+            if evidence.lines.len() < KEPT_LINES {
+                evidence
+                    .lines
+                    .push(format!("failed {error:?}: {}", describe()));
+            }
+            return;
+        }
+    };
+    let Ok(reference) = simulate(parameters, initial, with(1.0 / 64.0)) else {
+        return;
+    };
+    evidence.accepted[index] += 1;
+    let local = |state, start: f64, step: f64| {
+        let rate = VaccinationSchedule::new(&[(0.0, schedule.rate_at(start))]).unwrap();
+        simulate(
+            parameters,
+            state,
+            SimulationSettings::new(step, step / 64.0)
+                .unwrap()
+                .with_vaccination_schedule(rate)
+                .unwrap(),
+        )
+        .map(|result| result.trajectory)
+    };
+    if scheduled_run_flagged(
+        &run.trajectory,
+        reference.trajectory.last().unwrap(),
+        entries,
+        local,
+    ) {
+        evidence.flagged[index] += 1;
+        if evidence.lines.len() < KEPT_LINES {
+            evidence.lines.push(format!("flagged: {}", describe()));
+        }
+    }
+}
+
+/// One adaptive row: the run at the default tolerances with daily records,
+/// against RK4 at 1/64 day, or, with a forcing, against the same run at
+/// rtol 1e-12. Flagged per `check_adaptive_run`; any error counts as failed.
+#[allow(clippy::too_many_arguments)]
+fn vaccine_adaptive_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize>(
+    evidence: &mut VaccineEvidence,
+    index: usize,
+    simulate: fn(P, S, SimulationSettings) -> Result<SimulationResult<S>, SimulationError>,
+    parameters: P,
+    initial: S,
+    changes: &[(f64, f64)],
+    forcing: Option<SeasonalForcing>,
+    duration: f64,
+    entries: fn(&Observation<S>) -> [f64; K],
+) {
+    // As in `gather_adaptive`, the change days move half a day later so that
+    // the solver must stop between two records.
+    let changes: Vec<(f64, f64)> = changes
+        .iter()
+        .map(|&(day, rate)| (day + 0.5, rate))
+        .collect();
+    let schedule = VaccinationSchedule::new(&changes).unwrap();
+    let attach = |settings: SimulationSettings, forcing: Option<SeasonalForcing>| {
+        let settings = settings
+            .with_vaccination_schedule(schedule.clone())
+            .unwrap();
+        match forcing {
+            Some(forcing) => settings.with_seasonal_forcing(forcing).unwrap(),
+            None => settings,
+        }
+    };
+    let describe = || {
+        format!(
+            "{} {parameters:?} {initial:?} {changes:?} {forcing:?} duration {duration}",
+            VACCINE_MODELS[index]
+        )
+    };
+    let reference = match forcing {
+        Some(_) => attach(forcing_reference(duration, 1.0), forcing),
+        None => SimulationSettings::new(duration, 1.0 / 64.0)
+            .unwrap()
+            .with_record_every(64)
+            .unwrap()
+            .with_vaccination_schedule(schedule.clone())
+            .unwrap(),
+    };
+    let Ok(fine) = simulate(parameters, initial, reference) else {
+        return;
+    };
+    let run = match simulate(
+        parameters,
+        initial,
+        attach(
+            SimulationSettings::adaptive(duration, 1.0).unwrap(),
+            forcing,
+        ),
+    ) {
+        Ok(run) => run,
+        Err(error) => {
+            evidence.failed[index] += 1;
+            if evidence.lines.len() < KEPT_LINES {
+                evidence
+                    .lines
+                    .push(format!("failed {error:?}: {}", describe()));
+            }
+            return;
+        }
+    };
+    evidence.accepted[index] += 1;
+    let local = |state, start: f64, interval: f64| {
+        let rate = VaccinationSchedule::new(&[(0.0, schedule.rate_at(start))]).unwrap();
+        let settings = match forcing {
+            Some(forcing) => forcing_reference(interval, interval / 64.0)
+                .with_seasonal_forcing(
+                    SeasonalForcing::new(
+                        forcing.amplitude(),
+                        forcing.period_days(),
+                        forcing.peak_day() - start,
+                    )
+                    .unwrap(),
+                )
+                .unwrap(),
+            None => SimulationSettings::new(interval, interval / 64.0).unwrap(),
+        };
+        simulate(
+            parameters,
+            state,
+            settings.with_vaccination_schedule(rate).unwrap(),
+        )
+        .map(|result| result.trajectory)
+    };
+    let change_days: Vec<f64> = changes.iter().map(|&(day, _)| day).collect();
+    let check = check_adaptive_run(
+        &run.trajectory,
+        &fine.trajectory,
+        &change_days,
+        entries,
+        local,
+    );
+    evidence.largest_difference[index] =
+        evidence.largest_difference[index].max(check.largest_difference);
+    if check.flagged {
+        evidence.flagged[index] += 1;
+        if evidence.lines.len() < KEPT_LINES {
+            evidence.lines.push(format!(
+                "flagged, largest difference {:.3e} N: {}",
+                check.largest_difference,
+                describe()
+            ));
+        }
+    }
+}
+
+/// Which table `gather_vaccine_models` fills.
+#[derive(Clone, Copy, PartialEq)]
+enum VaccineTable {
+    Fixed,
+    FixedWithBirths,
+    Adaptive,
+    AdaptiveForced,
+}
+
+/// The evidence for the vaccine models (plan 034; design study
+/// `design/030-vaccination-detail.md`, Q7). The draws are `draw_vaccinated`'s
+/// (generators 42, 7 and 13: rates, durations, initial states, `omega`, two
+/// vaccination changes with rates in `[0, 2)`), plus from generator 29, in
+/// this order, an efficacy in `[0, 1)`, a vaccine waning rate (0 for half
+/// the draws, else in `[0, 2.1)`) and an initial vaccinated share in
+/// `[0, 0.2)`, which joins the initial-state weights. With births, `mu`
+/// comes from `draw_mu` with generator 17. With seasonal forcing, from
+/// generator 19 as in `gather_forced`. SIRV, SEIRV and SIRSV use these
+/// `configurations` draws; SEIRSV sums the most rates, so few of them are
+/// accepted at a one-day step, and it gets `seirsv_configurations` draws of
+/// its own from generators 101, 103, 107 and 31 (adaptive runs are never
+/// rejected, so the adaptive tables give it the shared draws).
+fn gather_vaccine_models(
+    configurations: u32,
+    seirsv_configurations: u32,
+    table: VaccineTable,
+) -> VaccineEvidence {
+    let mut evidence = VaccineEvidence::default();
+    let fixed = matches!(table, VaccineTable::Fixed | VaccineTable::FixedWithBirths);
+    let passes: Vec<(u32, [u64; 4], Vec<usize>)> = if fixed {
+        vec![
+            (configurations, [42, 7, 13, 29], vec![0, 1, 2]),
+            (seirsv_configurations, [101, 103, 107, 31], vec![3]),
+        ]
+    } else {
+        vec![(configurations, [42, 7, 13, 29], vec![0, 1, 2, 3])]
+    };
+    for (draws, seeds, models) in passes {
+        let mut generator = Generator(seeds[0]);
+        let mut omega_generator = Generator(seeds[1]);
+        let mut schedule_generator = Generator(seeds[2]);
+        let mut vaccine_generator = Generator(seeds[3]);
+        let mut mu_generator = Generator(17);
+        let mut forcing_generator = Generator(19);
+        for _ in 0..draws {
+            let draw = draw_vaccinated(
+                &mut generator,
+                &mut omega_generator,
+                &mut schedule_generator,
+            );
+            let efficacy = vaccine_generator.unit();
+            let waning = if vaccine_generator.unit() < 0.5 {
+                0.0
+            } else {
+                vaccine_generator.unit() * 2.1
+            };
+            let share = vaccine_generator.unit() * 0.2;
+            let mu = if table == VaccineTable::FixedWithBirths {
+                draw_mu(&mut mu_generator)
+            } else {
+                0.0
+            };
+            let forcing = (table == VaccineTable::AdaptiveForced).then(|| {
+                let amplitude = forcing_generator.unit();
+                let period_days = 2.0 + forcing_generator.unit() * 398.0;
+                let peak_day = forcing_generator.unit() * period_days;
+                SeasonalForcing::new(amplitude, period_days, peak_day).unwrap()
+            });
+            // The initial states of `draw_vaccinated`, with a vaccinated
+            // share added to the weights.
+            let sir0 = draw.sir0;
+            let sir_total = sir0.susceptible + sir0.infected + sir0.recovered;
+            let scale = POPULATION / (sir_total + share * POPULATION);
+            let sirv0 = SirvState {
+                susceptible: sir0.susceptible * scale,
+                infected: sir0.infected * scale,
+                recovered: sir0.recovered * scale,
+                vaccinated: share * POPULATION * scale,
+            };
+            let seir0 = draw.seir0;
+            let seir_total = seir0.susceptible + seir0.exposed + seir0.infected + seir0.recovered;
+            let scale = POPULATION / (seir_total + share * POPULATION);
+            let seirv0 = SeirvState {
+                susceptible: seir0.susceptible * scale,
+                exposed: seir0.exposed * scale,
+                infected: seir0.infected * scale,
+                recovered: seir0.recovered * scale,
+                vaccinated: share * POPULATION * scale,
+            };
+            let (beta, sigma, gamma, omega) = (draw.beta, draw.sigma, draw.gamma, draw.omega);
+            let e = &mut evidence;
+            for &model in &models {
+                macro_rules! row {
+                    ($simulate:ident, $parameters:expr, $initial:expr, $entries:expr) => {
+                        if fixed {
+                            vaccine_row(
+                                e,
+                                model,
+                                $simulate,
+                                $parameters,
+                                $initial,
+                                &draw.schedule,
+                                draw.duration,
+                                $entries,
+                            )
+                        } else {
+                            vaccine_adaptive_row(
+                                e,
+                                model,
+                                $simulate,
+                                $parameters,
+                                $initial,
+                                &draw.changes,
+                                forcing,
+                                draw.duration,
+                                $entries,
+                            )
+                        }
+                    };
+                }
+                match model {
+                    0 => row!(
+                        simulate_sirv,
+                        SirvParameters {
+                            beta_per_day: beta,
+                            gamma_per_day: gamma,
+                            mu_per_day: mu,
+                            vaccine_efficacy: efficacy,
+                            vaccine_waning_per_day: waning,
+                        },
+                        sirv0,
+                        sirv_entries
+                    ),
+                    1 => row!(
+                        simulate_seirv,
+                        SeirvParameters {
+                            beta_per_day: beta,
+                            sigma_per_day: sigma,
+                            gamma_per_day: gamma,
+                            mu_per_day: mu,
+                            vaccine_efficacy: efficacy,
+                            vaccine_waning_per_day: waning,
+                        },
+                        seirv0,
+                        seirv_entries
+                    ),
+                    2 => row!(
+                        simulate_sirsv,
+                        SirsvParameters {
+                            beta_per_day: beta,
+                            gamma_per_day: gamma,
+                            omega_per_day: omega,
+                            mu_per_day: mu,
+                            vaccine_efficacy: efficacy,
+                            vaccine_waning_per_day: waning,
+                        },
+                        sirv0,
+                        sirv_entries
+                    ),
+                    _ => row!(
+                        simulate_seirsv,
+                        SeirsvParameters {
+                            beta_per_day: beta,
+                            sigma_per_day: sigma,
+                            gamma_per_day: gamma,
+                            omega_per_day: omega,
+                            mu_per_day: mu,
+                            vaccine_efficacy: efficacy,
+                            vaccine_waning_per_day: waning,
+                        },
+                        seirv0,
+                        seirv_entries
+                    ),
+                }
+            }
+        }
+    }
+    evidence
+}
+
+fn report_vaccine(label: &str, evidence: &VaccineEvidence, adaptive: bool) {
+    for model in 0..4 {
+        println!(
+            "{label}: {} accepted {}, flagged {}, failed {}{}",
+            VACCINE_MODELS[model],
+            evidence.accepted[model],
+            evidence.flagged[model],
+            evidence.failed[model],
+            if adaptive {
+                format!(
+                    ", largest difference {:.1e} N",
+                    evidence.largest_difference[model]
+                )
+            } else {
+                String::new()
+            }
+        );
+    }
+    for line in &evidence.lines {
+        println!("  {line}");
+    }
+    assert!(
+        evidence.flagged.iter().all(|&count| count == 0),
+        "{:#?}",
+        evidence.lines
+    );
+    if adaptive {
+        assert!(
+            evidence.failed.iter().all(|&count| count == 0),
+            "{:#?}",
+            evidence.lines
+        );
+    }
+    assert!(
+        evidence.accepted.iter().all(|&count| count >= 3_000),
+        "{:?}",
+        evidence.accepted
+    );
+}
+
+fn evidence_draws(default: u32, variable: &str) -> u32 {
+    std::env::var(variable).map_or(default, |n| n.parse().unwrap())
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn stability_evidence_with_vaccine_models() {
+    let (draws, seirsv) = (
+        evidence_draws(250_000, "EVIDENCE_DRAWS"),
+        evidence_draws(2_000_000, "EVIDENCE_SEIRSV_DRAWS"),
+    );
+    let evidence = gather_vaccine_models(draws, seirsv, VaccineTable::Fixed);
+    report_vaccine("vaccine models, fixed step", &evidence, false);
+    let evidence = gather_vaccine_models(draws, seirsv, VaccineTable::FixedWithBirths);
+    report_vaccine(
+        "vaccine models, fixed step, births and deaths",
+        &evidence,
+        false,
+    );
+}
+
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence_with_vaccine_models() {
+    let draws = evidence_draws(250_000, "EVIDENCE_DRAWS");
+    let evidence = gather_vaccine_models(draws, 0, VaccineTable::Adaptive);
+    report_vaccine("vaccine models, adaptive", &evidence, true);
+    let evidence = gather_vaccine_models(draws, 0, VaccineTable::AdaptiveForced);
+    report_vaccine(
+        "vaccine models, adaptive, seasonal forcing",
+        &evidence,
+        true,
+    );
 }
