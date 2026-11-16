@@ -21,3 +21,4 @@ jobs:
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - run: cargo test --release --test stability_evidence_tests -- --ignored --nocapture
+      - run: cargo test --release --lib grouped_evidence -- --ignored --nocapture

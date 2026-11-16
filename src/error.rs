@@ -102,6 +102,16 @@ pub enum SimulationError {
     },
     /// The grouped final-size system did not converge in 1,000 rounds.
     FinalSizeNotConverged,
+    /// A grouped model was given fixed-step settings; grouped models need
+    /// [`SimulationSettings::adaptive`](crate::SimulationSettings::adaptive)
+    /// settings.
+    GroupedModelNeedsAdaptiveStep,
+    /// A grouped state's vectors do not all have one entry per group of the
+    /// contact matrix.
+    GroupCountMismatch,
+    /// A dose schedule was given to a grouped model, which does not take
+    /// one: doses per day across groups need an allocation rule.
+    DoseScheduleNotSupported,
 }
 
 impl fmt::Display for SimulationError {
@@ -182,6 +192,15 @@ impl fmt::Display for SimulationError {
             ),
             Self::FinalSizeNotConverged => {
                 f.write_str("the grouped final-size equations did not converge")
+            }
+            Self::GroupedModelNeedsAdaptiveStep => {
+                f.write_str("grouped models need adaptive settings, not a fixed timestep")
+            }
+            Self::GroupCountMismatch => {
+                f.write_str("every vector of a grouped state needs one entry per group")
+            }
+            Self::DoseScheduleNotSupported => {
+                f.write_str("grouped models take no dose schedule")
             }
         }
     }

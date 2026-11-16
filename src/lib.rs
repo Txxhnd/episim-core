@@ -36,6 +36,7 @@
 mod accuracy;
 mod contacts;
 mod error;
+mod grouped;
 mod metrics;
 mod models;
 mod result;
