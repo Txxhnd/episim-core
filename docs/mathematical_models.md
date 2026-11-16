@@ -275,6 +275,70 @@ The metrics follow these rules under vaccination:
 | `endemic_prevalence` | Computed with the rate `nu` in force at the end of the run (and `R0` scaled by the transmission multiplier, as above). With `s = 1 / R0`, the equilibrium `S* = N s` and the balance `omega R* = gamma I* + nu S*` give `I*/N = ((1 - s) omega - nu s) / (omega + gamma)` for SIRS and `I*/N = (1 - s - (nu/omega) s) / (1 + gamma/sigma + gamma/omega)` for SEIRS. When that is not positive, vaccination and waning keep the infection below replacement and the prevalence is 0. |
 | peak, cumulative infections, incidence | Read from the trajectory as before; vaccination lowers them. |
 
+## Vaccine models
+
+SIRV, SEIRV, SIRSV and SEIRSV add a vaccinated compartment `V` to SIR,
+SEIR, SIRS and SEIRS. A `VaccinationSchedule` moves susceptibles to `V`
+instead of `R`. The vaccine is **leaky**: its efficacy `e` is the reduction
+in susceptibility, so a vaccinated person is infected at `a = 1 - e` times
+the rate of a susceptible one. Vaccine protection wanes back to
+susceptible at `omega_v`. With births and deaths, `V` loses `mu V` like
+every other compartment. For SIRSV (SIRV is `omega = 0`):
+
+```text
+dS/dt = mu (N - S) + omega R + omega_v V - beta S I / N - nu S
+dV/dt = nu S - a beta V I / N - (omega_v + mu) V
+dI/dt = beta (S + a V) I / N - (gamma + mu) I
+dR/dt = gamma I - (omega + mu) R
+```
+
+In SEIRV and SEIRSV the infections `beta (S + a V) I / N` enter `E`, which
+leaves at `sigma + mu`. The cumulative infections count infections of
+vaccinated people too; the cumulative vaccinations count `nu S`.
+
+With `e = 1` and no vaccine waning, `V` is the vaccinated part of `R`, and
+the model is the existing one with vaccination (SIRSV and SEIRSV need
+`omega_v = omega` for that). With `e = 0` vaccination changes nothing but
+the labels: `S + V` follows an unvaccinated run's `S`.
+
+`R0` is that of a population without vaccine, as in SIR and SEIR. The
+effective reproduction number of a state is `R0 (S + a V) / N`.
+
+**Endemic prevalence** (SIRSV and SEIRSV, and SIRV and SEIRV with
+`mu > 0`), under the vaccination rate `nu` in force at the end of the run.
+With fractions `s, v, x, r` (and `e` for the exposed), `L = omega_v + mu`
+and `k = 1 + gamma / (omega + mu)`, plus `(gamma + mu) / sigma` with an
+exposed compartment:
+
+- from `dI = 0`: `s + a v = 1 / R0`;
+- from `dV = 0`: `v = nu s / (L + a beta x)`;
+- from `dR = 0`: `r = gamma x / (omega + mu)`, and with `E`,
+  `e = (gamma + mu) x / sigma`.
+
+Putting these into `s + e + x + r + v = 1` gives a quadratic in `x = I*/N`:
+
+```text
+R0 k a beta x^2 + [a beta + R0 k (L + a nu) - R0 a beta] x + (L + nu - R0 (L + a nu)) = 0
+```
+
+The infection can invade exactly when the constant term is negative; then
+`x` is the one positive root. Otherwise the prevalence is 0, and it is 0
+when nobody is infected (or exposed) at the start. `beta` and `R0` are
+scaled by the transmission multiplier in force at the end of the run.
+
+| Metric | Vaccine models |
+|---|---|
+| `basic_reproduction_number`, `herd_immunity_threshold` | As in SIR and SEIR, for a population without vaccine. A vaccinated person counts as `e` of an immune one towards the threshold. |
+| `final_size_fraction` | As SIR and SEIR compute it when the vaccine plays no part (nobody vaccinated at the start, no vaccination, no waning, no births); otherwise `None`. |
+| `endemic_prevalence` | The root above, for SIRSV and SEIRSV, and for SIRV and SEIRV with `mu > 0`; `None` otherwise. |
+
+**All-or-nothing efficacy.** In the existing models a vaccination rate
+`nu * e` gives all-or-nothing efficacy `e` (a fraction `e` of the
+vaccinated become fully immune) **only if** the people the vaccine did not
+protect stay susceptible and eligible to be vaccinated again: the rate then
+keeps reaching them. If they cannot be vaccinated again, that recipe
+overstates protection; use the vaccine models, whose efficacy is leaky.
+
 ## Births and deaths
 
 SIR, SEIR, SIRS and SEIRS take a per-capita rate `mu_per_day` for both

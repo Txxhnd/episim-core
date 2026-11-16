@@ -1,7 +1,8 @@
 # episim-core
 
 A small Rust library for deterministic epidemiological simulation. It
-integrates the SIR, SEIR, SIS, SIRS and SEIRS compartmental models with a
+integrates the SIR, SEIR, SIS, SIRS and SEIRS compartmental models, and
+SIRV, SEIRV, SIRSV and SEIRSV with a vaccinated compartment, with a
 fixed-step classical fourth-order Runge-Kutta (RK4) solver, or with an
 adaptive solver that chooses its own steps, optionally with schedules of
 interventions that change transmission and vaccinate over time. It returns
@@ -215,6 +216,38 @@ in SEIR and SEIRS. SIS has no `mu_per_day`; use `gamma + mu` as its recovery
 rate. See
 [Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md).
 
+### Vaccine efficacy
+
+SIRV, SEIRV, SIRSV and SEIRSV add a vaccinated compartment `V`. The
+vaccine is leaky: `vaccine_efficacy` is the reduction in susceptibility,
+and protection can wane at `vaccine_waning_per_day`.
+
+```rust
+use episim_core::{
+    SimulationError, SimulationSettings, SirvParameters, SirvState, VaccinationSchedule,
+    simulate_sirv,
+};
+
+// A vaccine that prevents 80% of infections, protection lasting a year on
+// average, given to 1% of the susceptibles a day from day 10.
+let parameters = SirvParameters {
+    beta_per_day: 0.3,
+    gamma_per_day: 0.1,
+    mu_per_day: 0.0,
+    vaccine_efficacy: 0.8,
+    vaccine_waning_per_day: 1.0 / 365.0,
+};
+let initial_state = SirvState { susceptible: 990.0, infected: 10.0, recovered: 0.0, vaccinated: 0.0 };
+let settings = SimulationSettings::new(160.0, 0.25)?
+    .with_vaccination_schedule(VaccinationSchedule::new(&[(10.0, 0.01)])?)?;
+let result = simulate_sirv(parameters, initial_state, settings)?;
+println!("vaccinated on day 160: {:.0}", result.trajectory.last().unwrap().state.vaccinated);
+# Ok::<(), SimulationError>(())
+```
+
+The existing models keep moving vaccinated people straight to the
+recovered compartment: a perfect, permanent vaccine.
+
 ### Seasonal forcing
 
 A `SeasonalForcing` multiplies the transmission rate by
@@ -310,15 +343,15 @@ is not the clinical incubation period.
 
 ## Scope and limitations
 
-The library contains the SIR, SEIR, SIS, SIRS and SEIRS models and two
-solvers. It has no command-line interface, serialization, stochastic or
+The library contains the SIR, SEIR, SIS, SIRS and SEIRS models, the vaccine
+models SIRV, SEIRV, SIRSV and SEIRSV, and two solvers. It has no command-line interface, serialization, stochastic or
 agent-based models, age structure, parameter fitting, or estimation of `Rt`
 from case data. Only the transmission rate can vary smoothly, by a seasonal
 forcing, and only with the adaptive solver.
 Interventions are modelled only as step changes in the transmission rate
-and in a vaccination rate that moves susceptibles to the recovered
-compartment; there is no separate vaccinated compartment, no vaccine
-efficacy below 100%, and no fixed number of doses per day. Births and deaths
+and in a per-capita vaccination rate; there is no fixed number of doses per
+day. Vaccine efficacy below 100% is leaky only (a reduction in
+susceptibility), in the vaccine models. Births and deaths
 share one rate, so the population cannot grow or shrink, and there are no
 deaths caused by the disease.
 

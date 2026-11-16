@@ -37,6 +37,19 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   difference from a run at rtol 1e-12 is 6.4e-5 N (SIS).
 - `tests/snapshot_tests.rs`: an ignored test that prints a fixed set of runs
   as bit patterns, to prove that a change leaves results unchanged.
+- Vaccine models SIRV, SEIRV, SIRSV and SEIRSV, with a vaccinated
+  compartment `V`: `SirvParameters`, `SeirvParameters`, `SirsvParameters`,
+  `SeirsvParameters`, `SirvState`, `SeirvState`, and `simulate_*` and
+  `estimate_*_step_error` for each. The vaccine is leaky
+  (`vaccine_efficacy`, the reduction in susceptibility), its protection
+  wanes at `vaccine_waning_per_day`, and births and deaths reach `V`. With
+  an efficacy of 1 and no vaccine waning each equals the existing model
+  with vaccination. `effective_reproduction_number` counts the vaccinated
+  at their susceptibility; `endemic_prevalence` is the root of a quadratic
+  for the waning models and for SIRV and SEIRV with births. The stability
+  limit takes the waning model's formula with `omega + vaccine waning`.
+- Stability evidence for the vaccine models: two more ignored tests.
+  EVIDENCE-034
 - Vaccinations are counted: `Observation::cumulative_vaccinations` (doses
   given since day zero) and `EpidemicMetrics::cumulative_vaccinations` (the
   total by the end). They count administrations, not people. Only runs that

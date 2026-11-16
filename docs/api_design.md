@@ -127,6 +127,9 @@ field `cumulative_vaccinations`; `EpidemicMetrics` gains
 `cumulative_vaccinations` too. Code that read observations is unaffected;
 code that built them with a struct literal (in its own tests, for example)
 must compare their fields one by one instead.
+Version 0.4 adds the vaccine models SIRV, SEIRV, SIRSV and SEIRSV: four
+parameter types, `SirvState` and `SeirvState`, and a `simulate_*` and
+`estimate_*_step_error` function for each. Nothing existing changes.
 `SimulationError` is marked `#[non_exhaustive]`: it may gain variants, so
 the compiler requires a wildcard arm when you match on it.
 `EpidemicMetrics` is `#[non_exhaustive]` too: it may gain fields, so code

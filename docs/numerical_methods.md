@@ -406,6 +406,40 @@ release mode; repeat them with
 `cargo test --release --test stability_evidence_tests -- --ignored --nocapture`.
 The weekly "Stability evidence" workflow runs them.
 
+## Vaccine models
+
+The vaccine models (SIRV, SEIRV, SIRSV, SEIRSV) take the stability limit of
+the waning model (SIRS for SIRV and SIRSV, SEIRS for SEIRV and SEIRSV) with
+`omega + omega_v` in place of `omega`, plus `1.25 nu`, counting births and
+deaths when `mu > 0`. Without any waning and without births it is the SIR
+or SEIR limit. People whose vaccine protection wanes return to the
+susceptibles as people whose immunity wanes do, and that inflow is what the
+plain SIR and SEIR limits miss. The design study
+(`design/030-vaccination-detail.md`) measured three candidates on 250,000
+draws:
+
+- the existing limit plus `1.25 nu`, ignoring vaccine waning: 252 runs
+  flagged;
+- with `omega_v` added to it: 2 SEIR-V runs flagged. In both, vaccine
+  waning made the exact susceptibles rise over the first step while the
+  coarse step moved them down;
+- the waning model's formula: none flagged.
+
+The limit is supported by measurement, not derived, and it does not
+guarantee that every accepted run stays positive. In the study, 2 SEIR-V
+runs accepted by it still ended in `NegativeCompartment`: an error, never a
+wrong result.
+
+**Evidence.** `stability_evidence_with_vaccine_models` and
+`adaptive_evidence_with_vaccine_models` in `tests/stability_evidence_tests.rs`
+draw the vaccination evidence's configurations, with a random efficacy,
+vaccine waning and initial vaccinated share. The fixed-step tables run at a
+one-day step against 1/64 day, with and without births and deaths. The
+adaptive tables run at the default tolerances, without and with seasonal
+forcing. "Failed" counts accepted runs that end in a state-check error.
+
+EVIDENCE-034-TABLE
+
 ## Seasonal forcing
 
 A `SeasonalForcing` multiplies `beta` by
