@@ -37,6 +37,22 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   difference from a run at rtol 1e-12 is 6.4e-5 N (SIS).
 - `tests/snapshot_tests.rs`: an ignored test that prints a fixed set of runs
   as bit patterns, to prove that a change leaves results unchanged.
+- Grouped SIR and SEIR: the population split into groups that mix through
+  a `ContactMatrix` (row `i` the person at risk, used as given).
+  `GroupedSirParameters`, `GroupedSeirParameters`, `GroupedSirState`,
+  `GroupedSeirState` (one vector per compartment), `GroupedObservation`
+  (per-group cumulative infections and vaccinations, and a total),
+  `GroupMetrics`, `GroupedSimulationResult`, `simulate_grouped_sir`,
+  `simulate_grouped_seir` and their `estimate_*_step_error`. Adaptive
+  only: fixed-step settings return the new error
+  `GroupedModelNeedsAdaptiveStep`. `R0 = beta * rho(C) / gamma`, or the new
+  error `ReproductionNumberNotConverged { lower, upper }`. The final size is
+  reported per group and in total, and is exactly 0 in a group the
+  infection cannot reach. A transmission schedule, seasonal forcing and one
+  vaccination schedule for all groups apply. New error
+  `GroupCountMismatch`. Example `examples/age_groups.rs`. Stability
+  evidence: two ignored tests in `src/grouped/evidence.rs`, 250,000
+  draws each; no run is flagged or fails.
 - `ContactMatrix` (part of the grouped models, which ship with it): a
   validated matrix of contacts between groups, row `i` the person at
   risk, used as given, with `spectral_radius()` found by power iteration

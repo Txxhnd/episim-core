@@ -112,6 +112,16 @@ pub enum SimulationError {
     /// A dose schedule was given to a grouped model, which does not take
     /// one: doses per day across groups need an allocation rule.
     DoseScheduleNotSupported,
+    /// The basic reproduction number of a grouped model,
+    /// `beta * rho(C) / gamma`, could not be found to its tolerance, because
+    /// the spectral radius of the contact matrix did not converge. It
+    /// certainly lies between `lower` and `upper`.
+    ReproductionNumberNotConverged {
+        /// Certified lower bound.
+        lower: f64,
+        /// Certified upper bound.
+        upper: f64,
+    },
 }
 
 impl fmt::Display for SimulationError {
@@ -202,6 +212,10 @@ impl fmt::Display for SimulationError {
             Self::DoseScheduleNotSupported => {
                 f.write_str("grouped models take no dose schedule")
             }
+            Self::ReproductionNumberNotConverged { lower, upper } => write!(
+                f,
+                "the basic reproduction number did not converge; it lies between {lower} and {upper}"
+            ),
         }
     }
 }

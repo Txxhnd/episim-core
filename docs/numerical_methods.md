@@ -406,6 +406,41 @@ release mode; repeat them with
 `cargo test --release --test stability_evidence_tests -- --ignored --nocapture`.
 The weekly "Stability evidence" workflow runs them.
 
+## Grouped models
+
+Grouped SIR and SEIR run on slices, because the number of groups comes from
+data at run time; the scalar models keep their fixed-size arrays. They have
+their own copy of the adaptive solver (the same Dormand–Prince coefficients,
+controller, step cap, stops at schedule changes and dense output), and
+**only the adaptive solver**: a fixed-step run returns
+`GroupedModelNeedsAdaptiveStep`. The design study
+(`design/028-group-structure.md`) found that a one-day RK4 step under the
+safest bound it tried flagged no run, but ended 0.7% of accepted runs in
+`NegativeCompartment`, against 0.007% for scalar SIR.
+
+The step cap is `2 / rate` with `rate` the scalar model's formula at the
+largest force of infection, `beta * maxrow(C)` (no group is infected
+faster, since `I_j / N_j <= 1`), plus `gamma` for the coupled infected
+modes, plus `1.25 nu`. Every group is checked as a scalar run is: no
+non-finite value, nothing below `-64 eps max(N_i, 1)`, and a relative drift
+of each group's population of at most 1e-9.
+
+**Evidence.** `grouped_evidence_sir` and `grouped_evidence_seir`, ignored
+tests in `src/grouped/evidence.rs`
+(`cargo test --release --lib grouped_evidence -- --ignored --nocapture`),
+draw 250,000 configurations of 2 to 8 groups each: reciprocal contact
+matrices with 30% of pairs not mixing, scaled so that their largest row sum
+lies in `[0.25, 2)`. Each is run adaptively at the default tolerances with
+one record a day, and compared with RK4 at 1/64 day:
+
+| Model | Completed | Flagged | Failed | Largest difference | Rejected / accepted steps |
+|---|---|---|---|---|---|
+| grouped SIR | 250,000 | 0 | 0 | 2.5e-6 `N_i` | 0.0008 |
+| grouped SEIR | 250,000 | 0 | 0 | 7.8e-7 `N_i` | 0.0001 |
+
+Both tests together take about 15 minutes in release mode on the advisor's
+laptop.
+
 ## Vaccine models
 
 The vaccine models (SIRV, SEIRV, SIRSV, SEIRSV) take the stability limit of

@@ -127,6 +127,11 @@ field `cumulative_vaccinations`; `EpidemicMetrics` gains
 `cumulative_vaccinations` too. Code that read observations is unaffected;
 code that built them with a struct literal (in its own tests, for example)
 must compare their fields one by one instead.
+Grouped SIR and SEIR come with `ContactMatrix`, their parameter and state
+types (which hold vectors, so they are `Clone` but not `Copy`, and the
+functions take them by reference), `GroupedObservation`, `GroupMetrics`,
+`GroupedSimulationResult`, and `simulate_grouped_*` and
+`estimate_grouped_*_step_error`. Nothing existing changes.
 Version 0.4 adds the vaccine models SIRV, SEIRV, SIRSV and SEIRSV: four
 parameter types, `SirvState` and `SeirvState`, and a `simulate_*` and
 `estimate_*_step_error` function for each. Nothing existing changes.

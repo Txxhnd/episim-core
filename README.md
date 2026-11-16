@@ -216,6 +216,41 @@ in SEIR and SEIRS. SIS has no `mu_per_day`; use `gamma + mu` as its recovery
 rate. See
 [Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md).
 
+### Age groups
+
+`simulate_grouped_sir` and `simulate_grouped_seir` split the population
+into groups that mix through a `ContactMatrix`. Row `i` is the person at
+risk, and the matrix is used as given. Grouped models need the adaptive
+solver.
+
+```rust
+use episim_core::{
+    ContactMatrix, GroupedSirParameters, GroupedSirState, SimulationError, SimulationSettings,
+    simulate_grouped_sir,
+};
+
+let parameters = GroupedSirParameters {
+    beta_per_day: 0.2,
+    gamma_per_day: 0.1,
+    // Children meet children at 2 and adults at 0.5; adults meet children at
+    // 0.125 and adults at 1.
+    contacts: ContactMatrix::from_rows(&[vec![2.0, 0.5], vec![0.125, 1.0]])?,
+};
+let initial = GroupedSirState {
+    susceptible: vec![1_990.0, 8_000.0],
+    infected: vec![10.0, 0.0],
+    recovered: vec![0.0, 0.0],
+};
+let result = simulate_grouped_sir(&parameters, &initial, SimulationSettings::adaptive(365.0, 1.0)?)?;
+println!("R0 = {:.2}", result.metrics.basic_reproduction_number);
+for (group, metrics) in ["children", "adults"].iter().zip(&result.group_metrics) {
+    println!("{group}: peak on day {}", metrics.peak_infectious_time_days);
+}
+# Ok::<(), SimulationError>(())
+```
+
+`cargo run --example age_groups` shows why the orientation matters.
+
 ### Vaccine efficacy
 
 SIRV, SEIRV, SIRSV and SEIRSV add a vaccinated compartment `V`. The
@@ -347,9 +382,11 @@ is not the clinical incubation period.
 ## Scope and limitations
 
 The library contains the SIR, SEIR, SIS, SIRS and SEIRS models, the vaccine
-models SIRV, SEIRV, SIRSV and SEIRSV, and two solvers. It has no command-line interface, serialization, stochastic or
-agent-based models, age structure, parameter fitting, or estimation of `Rt`
-from case data. Only the transmission rate can vary smoothly, by a seasonal
+models SIRV, SEIRV, SIRSV and SEIRSV, grouped SIR and SEIR with a contact
+matrix, and two solvers. It has no command-line interface, serialization, stochastic or
+agent-based models, ageing between groups, parameter fitting, or estimation
+of `Rt` from case data. Grouped models have no per-group vaccination, no
+births and deaths, and no fixed-step solver. Only the transmission rate can vary smoothly, by a seasonal
 forcing, and only with the adaptive solver.
 Interventions are modelled only as step changes in the transmission rate
 and in a per-capita vaccination rate; there is no fixed number of doses per

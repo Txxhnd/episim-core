@@ -422,6 +422,59 @@ susceptible birth is a recovery, so SIS with births and deaths is SIS with
 Births and deaths share one rate. A growing or shrinking population and
 deaths caused by the disease are not modelled.
 
+## Group structure
+
+Grouped SIR and SEIR split the population into groups (age bands, risk
+groups) of fixed sizes `N_i` that mix through a contact matrix `C`. The
+force of infection on group `i` is
+
+```text
+lambda_i = beta * sum_j C[i][j] * I_j / N_j
+dS_i/dt = -lambda_i S_i - nu S_i
+dI_i/dt =  lambda_i S_i - gamma I_i
+dR_i/dt =  gamma I_i + nu S_i
+```
+
+(SEIR puts `E_i` between, left at `sigma`). Each group keeps its
+population. A transmission schedule and seasonal forcing multiply `beta`;
+a vaccination schedule vaccinates the same fraction `nu` of every group.
+
+**What `C` means.** `C[i][j]` is the rate at which a person in group `i`
+meets people in group `j`, relative to the scale `beta` sets: **row `i` is
+the person at risk**. With `C` in contacts per day, `beta` is the
+transmission probability per contact; with one group and `C = [[1]]` the
+model is the scalar one. The library uses `C` as given: it does not
+normalise it, and does not require it to be reciprocal
+(`C[i][j] N_i == C[j][i] N_j`). Survey matrices often put the participant
+on the column; transpose those. Orientation matters even when `R0` does
+not show it: with 2,000 children and 8,000 adults and
+`C = [[2, 0.5], [0.125, 1]]` (`examples/age_groups.rs`), `R0` is 4.12 for
+the matrix and for its transpose, but the adults' peak is 1,946 on day 33
+as given and 2,826 on day 25 transposed.
+
+**`R0`.** The next-generation matrix `beta C[i][j] N_i / (N_j gamma)` is
+similar to `beta C / gamma`, so `R0 = beta rho(C) / gamma`, where `rho` is
+the spectral radius (largest eigenvalue), and the group sizes drop out.
+Choose `beta = R0 gamma / rho(C)` for a target `R0`. `rho(C)` is computed
+by power iteration with certified bounds; when it does not converge the
+run returns `ReproductionNumberNotConverged` with the bounds of `R0`.
+
+**Final size.** Without schedules, the newly infected fraction of each
+group, `z_i`, solves
+`z_i = s0_i (1 - exp(-(beta / gamma) sum_j C[i][j] (z_j + i0_j)))`, with
+`s0_i` and `i0_i` the initial susceptible and infected (plus exposed)
+fractions. A group that no seeded group can reach along non-zero entries
+gets exactly 0: the equation has a positive root there too, an outbreak
+that infection cannot start. The total is `sum_i N_i z_i / N`.
+
+| Metric | Grouped models |
+|---|---|
+| `metrics.basic_reproduction_number` | `beta rho(C) / gamma` |
+| `metrics.herd_immunity_threshold` | `1 - 1/R0` |
+| peak, cumulative infections, incidence | of the summed infected |
+| `metrics.final_size_fraction` and each group's | as above; `None` under a schedule that varies transmission or vaccinates, or under seasonal forcing |
+| `metrics.endemic_prevalence` | `None` |
+
 ## Initial state
 
 Every compartment must be finite and non-negative. Their sum `N` must be

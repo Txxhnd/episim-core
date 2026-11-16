@@ -49,6 +49,12 @@ mod validation;
 pub use accuracy::StepErrorEstimate;
 pub use contacts::ContactMatrix;
 pub use error::SimulationError;
+pub use grouped::models::{
+    GroupMetrics, GroupedObservation, GroupedSeirParameters, GroupedSeirState,
+    GroupedSimulationResult, GroupedSirParameters, GroupedSirState,
+    estimate_grouped_seir_step_error, estimate_grouped_sir_step_error, simulate_grouped_seir,
+    simulate_grouped_sir,
+};
 pub use metrics::EpidemicMetrics;
 pub use models::seir::{SeirParameters, SeirState, estimate_seir_step_error, simulate_seir};
 pub use models::seirs::{SeirsParameters, estimate_seirs_step_error, simulate_seirs};

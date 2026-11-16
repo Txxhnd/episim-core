@@ -16,6 +16,7 @@
 pub(crate) mod adaptive;
 #[cfg(test)]
 mod evidence;
+pub(crate) mod models;
 
 use crate::contacts::{ContactMatrix, largest_row_sum};
 use crate::error::SimulationError;
