@@ -88,6 +88,20 @@ pub enum SimulationError {
     /// [`SimulationSettings::adaptive`](crate::SimulationSettings::adaptive)
     /// settings, whose error control finds the day the susceptibles run out.
     DosesNeedAdaptiveStep,
+    /// A contact matrix has no rows, is not square, or has an entry that is
+    /// not finite and non-negative.
+    InvalidContactMatrix,
+    /// Power iteration did not narrow the spectral radius of a contact
+    /// matrix to its tolerance in 100,000 rounds. The radius certainly lies
+    /// between `lower` and `upper`.
+    SpectralRadiusNotConverged {
+        /// Certified lower bound.
+        lower: f64,
+        /// Certified upper bound.
+        upper: f64,
+    },
+    /// The grouped final-size system did not converge in 1,000 rounds.
+    FinalSizeNotConverged,
 }
 
 impl fmt::Display for SimulationError {
@@ -158,6 +172,16 @@ impl fmt::Display for SimulationError {
             ),
             Self::DosesNeedAdaptiveStep => {
                 f.write_str("a dose schedule needs adaptive settings, not a fixed timestep")
+            }
+            Self::InvalidContactMatrix => f.write_str(
+                "a contact matrix must be square, with finite, non-negative entries",
+            ),
+            Self::SpectralRadiusNotConverged { lower, upper } => write!(
+                f,
+                "the spectral radius did not converge; it lies between {lower} and {upper}"
+            ),
+            Self::FinalSizeNotConverged => {
+                f.write_str("the grouped final-size equations did not converge")
             }
         }
     }

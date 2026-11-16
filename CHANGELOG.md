@@ -37,6 +37,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   difference from a run at rtol 1e-12 is 6.4e-5 N (SIS).
 - `tests/snapshot_tests.rs`: an ignored test that prints a fixed set of runs
   as bit patterns, to prove that a change leaves results unchanged.
+- `ContactMatrix` (part of the grouped models, which ship with it): a
+  validated matrix of contacts between groups, row `i` the person at
+  risk, used as given, with `spectral_radius()` found by power iteration
+  on its strongly connected components and certified by Collatz–Wielandt
+  bounds. When it does not converge it returns the new error
+  `SpectralRadiusNotConverged { lower, upper }` with those bounds, never a
+  last iterate. New errors `InvalidContactMatrix` and
+  `FinalSizeNotConverged`.
 - Vaccine models SIRV, SEIRV, SIRSV and SEIRSV, with a vaccinated
   compartment `V`: `SirvParameters`, `SeirvParameters`, `SirsvParameters`,
   `SeirsvParameters`, `SirvState`, `SeirvState`, and `simulate_*` and

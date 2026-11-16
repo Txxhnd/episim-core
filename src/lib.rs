@@ -34,6 +34,7 @@
 #![deny(missing_debug_implementations)]
 
 mod accuracy;
+mod contacts;
 mod error;
 mod metrics;
 mod models;
@@ -45,6 +46,7 @@ mod solver;
 mod validation;
 
 pub use accuracy::StepErrorEstimate;
+pub use contacts::ContactMatrix;
 pub use error::SimulationError;
 pub use metrics::EpidemicMetrics;
 pub use models::seir::{SeirParameters, SeirState, estimate_seir_step_error, simulate_seir};
