@@ -2217,7 +2217,9 @@ fn stability_evidence_with_vaccine_models() {
     );
     let evidence = gather_vaccine_models(draws, seirsv, VaccineTable::Fixed);
     report_vaccine("vaccine models, fixed step", &evidence, false);
-    let evidence = gather_vaccine_models(draws, seirsv, VaccineTable::FixedWithBirths);
+    // Half the births draws have a large `mu`, which the limit rejects at a
+    // one-day step, so this table takes twice as many draws.
+    let evidence = gather_vaccine_models(2 * draws, 2 * seirsv, VaccineTable::FixedWithBirths);
     report_vaccine(
         "vaccine models, fixed step, births and deaths",
         &evidence,
