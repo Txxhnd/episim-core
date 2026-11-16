@@ -48,6 +48,12 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   at their susceptibility; `endemic_prevalence` is the root of a quadratic
   for the waning models and for SIRV and SEIRV with births. The stability
   limit takes the waning model's formula with `omega + vaccine waning`.
+- Vaccination at birth for the vaccine models: `birth_vaccination_coverage`
+  (0 for none) sends that fraction of births to `V`; the doses count as
+  vaccinations. A new metric, `vaccinated_reproduction_number`, gives
+  `R0 (1 - e v*)` at the disease-free balance; with vaccine waning it shows
+  how far the simple `p e > 1 - 1/R0` threshold overstates protection. The
+  vaccine models are new in this release, so the field is not a break.
 - Stability evidence for the vaccine models: two more ignored tests.
   EVIDENCE-034
 - Vaccinations are counted: `Observation::cumulative_vaccinations` (doses

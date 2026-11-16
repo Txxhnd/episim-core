@@ -246,8 +246,10 @@ println!("vaccinated on day 160: {:.0}", result.trajectory.last().unwrap().state
 # Ok::<(), SimulationError>(())
 ```
 
-The existing models keep moving vaccinated people straight to the
-recovered compartment: a perfect, permanent vaccine.
+With births and deaths, `birth_vaccination_coverage` vaccinates a fraction
+of newborns; `metrics.vaccinated_reproduction_number` tells whether the
+infection can still invade. The existing models keep moving vaccinated
+people straight to the recovered compartment: a perfect, permanent vaccine.
 
 ### Seasonal forcing
 

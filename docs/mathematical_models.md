@@ -332,6 +332,41 @@ scaled by the transmission multiplier in force at the end of the run.
 | `final_size_fraction` | As SIR and SEIR compute it when the vaccine plays no part (nobody vaccinated at the start, no vaccination, no waning, no births); otherwise `None`. |
 | `endemic_prevalence` | The root above, for SIRSV and SEIRSV, and for SIRV and SEIRV with `mu > 0`; `None` otherwise. |
 
+**Vaccination at birth.** With births and deaths, a fraction `p`
+(`birth_vaccination_coverage`, 0 for none) of births enters `V` instead of
+`S`:
+
+```text
+dS/dt = (1 - p) mu N - mu S + ...
+dV/dt = p mu N + nu S - ...
+```
+
+The doses at birth count as vaccinations: `dW/dt = nu S + p mu N`. With
+`p > 0`, `dV = 0` gives `v = (p mu + nu s) / D` with `D = L + a beta x`,
+and `s + a v = 1/R0` gives `s = (1/R0 - a p mu / D) / (1 + a nu / D)`. The
+endemic prevalence `x` then solves `s + v + k x = 1`, which the library
+solves by bisection; with `p = 0` it is the quadratic above.
+
+**Vaccinated reproduction number.** `vaccinated_reproduction_number` is
+the reproduction number in a population at its disease-free balance, under
+the vaccination in force at the end of the run. There `s + v = 1` and
+`dV = 0` give
+
+```text
+v* = (p mu + nu) / (omega_v + mu + nu)
+R_v = R0 (1 - e v*)
+```
+
+(when `omega_v + mu + nu = 0`, nothing moves people into or out of `V`, and
+`v*` is its initial share). The infection can invade when `R_v > 1`.
+Without vaccine waning and without a campaign, `v* = p` and
+`R_v = R0 (1 - e p)`, so vaccination at birth eliminates the infection when
+`p e > 1 - 1/R0`, the textbook threshold. **That threshold holds only
+without vaccine waning.** With waning, `v* < p`, and coverage times
+efficacy overstates protection: at `R0 = 5`, `e = 0.9` and `p = 0.95`,
+protection lasting a year on average keeps `R_v` close to `R0`, far from
+the `0.72` the simple threshold suggests. Use `vaccinated_reproduction_number`.
+
 **All-or-nothing efficacy.** In the existing models a vaccination rate
 `nu * e` gives all-or-nothing efficacy `e` (a fraction `e` of the
 vaccinated become fully immune) **only if** the people the vaccine did not
