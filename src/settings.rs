@@ -417,18 +417,21 @@ impl SimulationSettings {
     /// cumulative vaccinations. The diagnostics report how often and when
     /// a campaign ran out.
     ///
-    /// As for the other schedules, every change must fall on the step grid
-    /// of fixed-step settings; day 0 always does. SIS returns
+    /// Dose schedules need adaptive settings. A fixed step can miss a day
+    /// on which the susceptibles run out inside a step: at a one-day step,
+    /// the stability evidence found runs in which RK4 kept the susceptibles
+    /// positive at every step end, missed the end of the campaign that the
+    /// exact solution has, and ended far from it. The adaptive solver's error
+    /// control finds it. SIS returns
     /// [`SimulationError::VaccinationWithoutImmunity`]. A run under a dose
     /// schedule reports no `final_size_fraction` and no
     /// `endemic_prevalence`.
     ///
     /// # Errors
     ///
-    /// Returns [`SimulationError::ConflictingVaccinationSchedules`] if a
-    /// vaccination schedule is attached, and
-    /// [`SimulationError::ScheduleChangeOffStepGrid`] with the first day that
-    /// is not a whole number of steps.
+    /// Returns [`SimulationError::DosesNeedAdaptiveStep`] for fixed-step
+    /// settings, and [`SimulationError::ConflictingVaccinationSchedules`] if
+    /// a vaccination schedule is attached.
     ///
     /// # Examples
     ///
@@ -436,7 +439,7 @@ impl SimulationSettings {
     /// use episim_core::{DoseSchedule, SimulationError, SimulationSettings, VaccinationSchedule};
     ///
     /// let campaign = DoseSchedule::new(&[(0.0, 20.0)])?;
-    /// let settings = SimulationSettings::new(160.0, 0.25)?.with_dose_schedule(campaign.clone())?;
+    /// let settings = SimulationSettings::adaptive(160.0, 1.0)?.with_dose_schedule(campaign.clone())?;
     /// assert_eq!(settings.dose_schedule(), Some(&campaign));
     ///
     /// let rate = VaccinationSchedule::new(&[(0.0, 0.01)])?;
@@ -444,13 +447,19 @@ impl SimulationSettings {
     ///     settings.with_vaccination_schedule(rate),
     ///     Err(SimulationError::ConflictingVaccinationSchedules)
     /// );
+    /// assert_eq!(
+    ///     SimulationSettings::new(160.0, 0.25)?.with_dose_schedule(campaign),
+    ///     Err(SimulationError::DosesNeedAdaptiveStep)
+    /// );
     /// # Ok::<(), SimulationError>(())
     /// ```
     pub fn with_dose_schedule(self, schedule: DoseSchedule) -> Result<Self, SimulationError> {
+        let Stepping::Adaptive(_) = self.stepping else {
+            return Err(SimulationError::DosesNeedAdaptiveStep);
+        };
         if self.vaccination_schedule.is_some() {
             return Err(SimulationError::ConflictingVaccinationSchedules);
         }
-        self.check_on_step_grid(schedule.changes())?;
         Ok(Self {
             dose_schedule: Some(schedule),
             ..self
@@ -473,21 +482,6 @@ impl SimulationSettings {
     /// Whether any dose is given during the run.
     pub(crate) fn gives_doses(&self) -> bool {
         self.dose_changes_in_run().any(|&(_, doses)| doses > 0.0)
-    }
-
-    /// The doses per day for the step that starts at `start_index` steps,
-    /// and the number of the dose schedule's segment it lies in (the count
-    /// of changes in force), matched by step index as the other schedules.
-    pub(crate) fn doses_for_step(&self, step_days: f64, start_index: usize) -> (usize, f64) {
-        self.dose_schedule.as_ref().map_or((0, 0.0), |schedule| {
-            let changes = schedule.changes();
-            let segment = changes
-                .partition_point(|&(day, _)| (day / step_days).round() <= start_index as f64);
-            (
-                segment,
-                segment.checked_sub(1).map_or(0.0, |last| changes[last].1),
-            )
-        })
     }
 
     /// The doses per day in force on `day`, and the number of the dose

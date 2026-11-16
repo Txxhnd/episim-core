@@ -24,14 +24,25 @@ fn with_doses(settings: SimulationSettings, changes: &[(f64, f64)]) -> Simulatio
         .unwrap()
 }
 
+/// Dose schedules need the adaptive solver: at the default tolerance and at
+/// a tight one.
 fn both_solvers(duration: f64, changes: &[(f64, f64)]) -> [SimulationSettings; 2] {
     [
-        with_doses(SimulationSettings::new(duration, 0.25).unwrap(), changes),
         with_doses(
             SimulationSettings::adaptive(duration, 1.0).unwrap(),
             changes,
         ),
+        with_doses(tight(duration), changes),
     ]
+}
+
+fn tight(duration: f64) -> SimulationSettings {
+    SimulationSettings::adaptive(duration, 1.0)
+        .unwrap()
+        .with_tolerances(1e-12, 1e-15)
+        .unwrap()
+        .with_max_steps(10_000_000)
+        .unwrap()
 }
 
 #[test]
@@ -72,77 +83,50 @@ fn a_campaign_stops_when_the_susceptibles_run_out() {
 
 /// The design study's campaign (`design/030-vaccination-detail.md`, Q3):
 /// 16.5 doses a day, all of S by day 60 without infection. With infection
-/// the susceptibles run out on day 39.169507756672, and the fixed step keeps
-/// fourth-order accuracy across the event (the study measured ratios of
-/// 15.07, 15.53 and 15.76).
+/// the susceptibles run out on day 39.169507756672, and the adaptive
+/// solver's error falls with the tolerance across the event.
 #[test]
-fn the_event_keeps_fourth_order_accuracy() {
+fn the_event_is_found_and_the_error_falls_with_the_tolerance() {
     let parameters = SirParameters {
         beta_per_day: 0.3,
         gamma_per_day: 0.1,
         mu_per_day: 0.0,
     };
     let doses = [(0.0, 990.0 / 60.0)];
-    let reference = simulate_sir(
-        parameters,
-        SIR0,
-        with_doses(
-            SimulationSettings::adaptive(160.0, 1.0)
-                .unwrap()
-                .with_tolerances(1e-12, 1e-15)
-                .unwrap()
-                .with_max_steps(10_000_000)
-                .unwrap(),
-            &doses,
-        ),
-    )
-    .unwrap();
+    let run = |settings: SimulationSettings| {
+        simulate_sir(parameters, SIR0, with_doses(settings, &doses)).unwrap()
+    };
+    let reference = run(tight(160.0));
     let day = reference
         .diagnostics
         .first_vaccination_depletion_day
         .unwrap();
     assert!((day - 39.169507756672).abs() < 1e-8, "{day}");
-    let at = |run: &SimulationResult<SirState>, day: f64| {
-        let o = run
-            .trajectory
+    let error = |run: &SimulationResult<SirState>| {
+        run.trajectory
             .iter()
-            .find(|o| (o.time_days - day).abs() < 1e-9)
-            .unwrap();
-        [
-            o.state.susceptible,
-            o.state.infected,
-            o.state.recovered,
-            o.cumulative_infections,
-            o.cumulative_vaccinations,
-        ]
-    };
-    let error = |step: f64| {
-        let run = simulate_sir(
-            parameters,
-            SIR0,
-            with_doses(
-                SimulationSettings::new(160.0, step)
-                    .unwrap()
-                    .with_record_every((1.0 / step).round() as usize)
-                    .unwrap(),
-                &doses,
-            ),
-        )
-        .unwrap();
-        [40.0, 160.0]
-            .into_iter()
-            .flat_map(|day| {
-                at(&run, day)
-                    .into_iter()
-                    .zip(at(&reference, day))
-                    .map(|(a, b)| (a - b).abs())
+            .zip(&reference.trajectory)
+            .flat_map(|(a, b)| {
+                [
+                    a.state.susceptible - b.state.susceptible,
+                    a.state.infected - b.state.infected,
+                    a.state.recovered - b.state.recovered,
+                    a.cumulative_vaccinations - b.cumulative_vaccinations,
+                ]
             })
+            .map(f64::abs)
             .fold(0.0, f64::max)
     };
-    let errors: Vec<f64> = [0.5, 0.25, 0.125].into_iter().map(error).collect();
-    for pair in errors.windows(2) {
-        assert!(pair[0] / pair[1] >= 14.0, "errors {errors:?}");
-    }
+    let at = |tolerance: f64| {
+        run(SimulationSettings::adaptive(160.0, 1.0)
+            .unwrap()
+            .with_tolerances(tolerance, 1e-15)
+            .unwrap())
+    };
+    let (loose, fine) = (error(&at(1e-6)), error(&at(1e-8)));
+    // The study measured 1.387e-4 and 7.822e-7 people.
+    assert!(loose < 1e-3 && fine < 1e-5, "{loose} {fine}");
+    assert!(loose / fine > 10.0, "{loose} {fine}");
 }
 
 /// A campaign that ran out stays stopped while waning immunity brings
@@ -186,7 +170,7 @@ fn a_stopped_campaign_restarts_only_at_the_next_change() {
 fn dose_and_rate_schedules_are_exclusive() {
     let doses = DoseSchedule::new(&[(0.0, 10.0)]).unwrap();
     let rate = VaccinationSchedule::new(&[(0.0, 0.01)]).unwrap();
-    let settings = SimulationSettings::new(10.0, 0.25).unwrap();
+    let settings = SimulationSettings::adaptive(10.0, 1.0).unwrap();
     assert_eq!(
         settings
             .clone()
@@ -220,14 +204,15 @@ fn dose_and_rate_schedules_are_exclusive() {
 }
 
 #[test]
-fn dose_changes_must_fall_on_the_step_grid() {
+fn dose_schedules_need_the_adaptive_solver() {
     let doses = DoseSchedule::new(&[(20.3, 10.0)]).unwrap();
     assert_eq!(
         SimulationSettings::new(100.0, 0.25)
             .unwrap()
             .with_dose_schedule(doses.clone()),
-        Err(SimulationError::ScheduleChangeOffStepGrid { day: 20.3 })
+        Err(SimulationError::DosesNeedAdaptiveStep)
     );
+    // Any change day is fine for the adaptive solver, which stops there.
     assert!(
         SimulationSettings::adaptive(100.0, 1.0)
             .unwrap()
@@ -252,7 +237,10 @@ fn a_dose_campaign_reports_no_final_size_and_no_endemic_prevalence() {
         omega_per_day: 0.05,
         mu_per_day: 0.0,
     };
-    let settings = with_doses(SimulationSettings::new(100.0, 0.25).unwrap(), &[(0.0, 5.0)]);
+    let settings = with_doses(
+        SimulationSettings::adaptive(100.0, 1.0).unwrap(),
+        &[(0.0, 5.0)],
+    );
     let run = simulate_sirs(sirs, SIR0, settings.clone()).unwrap();
     assert_eq!(run.metrics.endemic_prevalence, None);
     let run = simulate_sir(

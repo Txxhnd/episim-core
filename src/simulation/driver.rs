@@ -86,9 +86,6 @@ where
 
     let mut state = initial;
     let mut time = 0.0;
-    // The dose schedule's segment whose campaign ran out of susceptibles; it
-    // stays stopped until the next change of the schedule.
-    let mut depleted_segment = None;
     check_state(
         &state[..compartments],
         compartment_names,
@@ -101,55 +98,14 @@ where
         // one vaccination rate hold for the whole step and RK4 keeps its order.
         let multiplier = settings.multiplier_for_step(step, index - 1);
         let vaccination_rate = settings.vaccination_rate_for_step(step, index - 1);
-        let (dose_segment, scheduled_doses) = settings.doses_for_step(step, index - 1);
         // A step-error estimate's refined run splits every step, including a
         // shortened final one, into equal substeps; each is checked.
         let substep = step.min(duration - time) / substeps as f64;
         for substep_index in 0..substeps {
-            let doses = if depleted_segment == Some(dose_segment) {
-                0.0
-            } else {
-                scheduled_doses
-            };
-            let take = |state: [f64; N], length: f64, doses: f64| {
-                rk4_step(state, length, |values| {
-                    derivative(multiplier, vaccination_rate, doses, values)
-                })
-            };
-            let next = take(state, substep, doses)?;
-            state = if doses > 0.0 && next[0] < 0.0 {
-                // The campaign would take the susceptibles below 0 within this
-                // step: take the step only as far as they last, stop the
-                // campaign there, and finish the step without it.
-                let length = depletion_step(substep, |length| {
-                    take(state, length, doses).ok().map(|values| values[0])
-                });
-                let at_depletion = if length > 0.0 {
-                    let values = take(state, length, doses)?;
-                    check_state(
-                        &values[..compartments],
-                        compartment_names,
-                        population,
-                        &mut diagnostics,
-                    )?;
-                    values
-                } else {
-                    state
-                };
-                depleted_segment = Some(dose_segment);
-                diagnostics.vaccination_depletions += 1;
-                let start = time + substep_index as f64 * substep;
-                diagnostics
-                    .first_vaccination_depletion_day
-                    .get_or_insert(start + length);
-                if length < substep {
-                    take(at_depletion, substep - length, 0.0)?
-                } else {
-                    at_depletion
-                }
-            } else {
-                next
-            };
+            // Dose schedules need adaptive settings, so no doses are given here.
+            state = rk4_step(state, substep, |values| {
+                derivative(multiplier, vaccination_rate, 0.0, values)
+            })?;
             if substep_index + 1 < substeps {
                 check_state(
                     &state[..compartments],

@@ -63,9 +63,9 @@
 //! births and deaths, and adaptive with and without seasonal forcing; see
 //! `gather_vaccine_models`.
 //!
-//! Two more, `stability_evidence_with_doses` and `adaptive_evidence_with_doses`,
-//! keep the evidence for dose campaigns, which stop exactly when the
-//! susceptibles run out; see `gather_doses`.
+//! One more, `adaptive_evidence_with_doses`, keeps the evidence for dose
+//! campaigns, which stop exactly when the susceptibles run out and need the
+//! adaptive solver; see `gather_doses`.
 //!
 //! A smaller sample is not kept in the normal suite: with 500 configurations
 //! it could not detect either a loosened limit or a missing coupled SEIR rate,
@@ -2276,19 +2276,19 @@ const DOSE_MODELS: [&str; 8] = [
 
 #[derive(Debug, Default)]
 struct DoseEvidence {
-    accepted: [u32; 8],
+    completed: [u32; 8],
     flagged: [u32; 8],
     failed: [u32; 8],
-    /// Accepted runs in which a campaign ran out of susceptibles.
+    /// Completed runs in which a campaign ran out of susceptibles.
     depleted: [u32; 8],
     lines: Vec<String>,
 }
 
-/// The doses in force over each recorded interval of `run`, as the run
-/// applied them: 0 once its campaign has stopped (the vaccinations stop
-/// growing), and whether the campaign ran out inside the interval (they
-/// grow, but by less than the doses would give). `vaccinations` reads the
-/// cumulative vaccinations of an observation.
+/// The doses the run applied over each recorded interval: 0 once its
+/// campaign has stopped (the vaccinations stop growing), and whether the
+/// campaign ran out inside the interval (they grow, but by less than the
+/// doses would give). The schedule changes on whole days, so it is constant
+/// over every daily interval.
 fn dose_intervals<S>(run: &[Observation<S>], schedule: &DoseSchedule) -> Vec<(f64, bool)> {
     run.windows(2)
         .map(|pair| {
@@ -2298,28 +2298,24 @@ fn dose_intervals<S>(run: &[Observation<S>], schedule: &DoseSchedule) -> Vec<(f6
             if scheduled == 0.0 || given <= 0.0 {
                 (0.0, false)
             } else {
-                // The schedule is constant over a recorded interval of the
-                // fixed-step runs; a full interval of doses means no event.
-                let full = scheduled * (end - start);
-                (scheduled, given < full * (1.0 - 1e-9))
+                (scheduled, given < scheduled * (end - start) * (1.0 - 1e-9))
             }
         })
         .collect()
 }
 
-/// One dose row, fixed step (1 day against 1/64 day, compared at the end) or
-/// adaptive (default tolerances, daily records, against RK4 at 1/64 day,
-/// compared at every record).
-/// The direction rule compares each recorded interval with the exact flow
-/// from the same state under the doses the run applied there (64
-/// substeps); an interval in which a campaign ran out is skipped by it, as
-/// intervals with a schedule change are, and the comparison with the fine
-/// run covers it.
+/// One dose row: adaptive at the default tolerances with daily records,
+/// against the same run at rtol 1e-12, compared at every record. Dose
+/// schedules need the adaptive solver: at a one-day fixed step the end of a
+/// campaign could be missed inside a step. The direction rule compares each
+/// recorded interval with the exact flow from the same state under the
+/// doses the run applied there (a run at rtol 1e-12 with 64 records); an
+/// interval in which a campaign ran out is skipped by it, as intervals with
+/// a schedule change are, and the comparison with the reference covers it.
 #[allow(clippy::too_many_arguments)]
 fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize>(
     evidence: &mut DoseEvidence,
     index: usize,
-    adaptive: bool,
     simulate: fn(P, S, SimulationSettings) -> Result<SimulationResult<S>, SimulationError>,
     parameters: P,
     initial: S,
@@ -2333,18 +2329,21 @@ fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize
             DOSE_MODELS[index]
         )
     };
-    let settings = if adaptive {
-        SimulationSettings::adaptive(duration, 1.0).unwrap()
-    } else {
-        SimulationSettings::new(duration, 1.0).unwrap()
+    let with_doses =
+        |settings: SimulationSettings| settings.with_dose_schedule(schedule.clone()).unwrap();
+    let Ok(fine) = simulate(
+        parameters,
+        initial,
+        with_doses(forcing_reference(duration, 1.0)),
+    ) else {
+        return;
     };
     let run = match simulate(
         parameters,
         initial,
-        settings.with_dose_schedule(schedule.clone()).unwrap(),
+        with_doses(SimulationSettings::adaptive(duration, 1.0).unwrap()),
     ) {
         Ok(run) => run,
-        Err(SimulationError::TimeStepTooLarge { .. }) => return,
         Err(error) => {
             evidence.failed[index] += 1;
             if evidence.lines.len() < KEPT_LINES {
@@ -2355,16 +2354,7 @@ fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize
             return;
         }
     };
-    let fine = SimulationSettings::new(duration, 1.0 / 64.0)
-        .unwrap()
-        .with_record_every(64)
-        .unwrap()
-        .with_dose_schedule(schedule.clone())
-        .unwrap();
-    let Ok(fine) = simulate(parameters, initial, fine) else {
-        return;
-    };
-    evidence.accepted[index] += 1;
+    evidence.completed[index] += 1;
     if run.diagnostics.vaccination_depletions > 0 {
         evidence.depleted[index] += 1;
     }
@@ -2378,7 +2368,7 @@ fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize
                     return false;
                 }
                 let (start, end) = (pair[0].time_days, pair[1].time_days);
-                let mut local = SimulationSettings::new(end - start, (end - start) / 64.0).unwrap();
+                let mut local = forcing_reference(end - start, (end - start) / 64.0);
                 if doses > 0.0 {
                     local = local
                         .with_dose_schedule(DoseSchedule::new(&[(0.0, doses)]).unwrap())
@@ -2401,19 +2391,10 @@ fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize
                     .collect();
                 against_exact_flow(entries(&pair[0]), entries(&pair[1]), &exact)
             });
-    // As the other evidence: a fixed-step run is compared with the fine run
-    // at its end (`scheduled_run_flagged`), an adaptive one at every record
-    // (`check_adaptive_run`).
-    let compared: Vec<(&Observation<S>, &Observation<S>)> = if adaptive {
-        run.trajectory.iter().zip(&fine.trajectory).collect()
-    } else {
-        vec![(
-            run.trajectory.last().unwrap(),
-            fine.trajectory.last().unwrap(),
-        )]
-    };
-    let largest_difference = compared
-        .into_iter()
+    let largest_difference = run
+        .trajectory
+        .iter()
+        .zip(&fine.trajectory)
         .flat_map(|(a, b)| {
             let (a, b) = (entries(a), entries(b));
             (0..K).map(move |k| (a[k] - b[k]).abs() / POPULATION)
@@ -2435,210 +2416,188 @@ fn dose_row<P: Copy + std::fmt::Debug, S: Copy + std::fmt::Debug, const K: usize
 /// become dose changes of `50 * value` doses a day (0 to 100 on a population
 /// of 1,000), so that most campaigns run out within the run. The vaccine
 /// models draw their efficacy and vaccine waning from generator 29 as in
-/// `gather_vaccine_models`, and start with nobody vaccinated. SIR, SEIR,
-/// SIRS and the vaccine models use `configurations` draws; SEIRS and SEIRSV,
-/// whose limits sum the most rates, get `seirs_configurations` draws of
-/// their own from generators 101, 103, 107 and 31 at a fixed step.
-fn gather_doses(configurations: u32, seirs_configurations: u32, adaptive: bool) -> DoseEvidence {
+/// `gather_vaccine_models`, and start with nobody vaccinated. All eight
+/// models use the same `configurations` draws.
+fn gather_doses(configurations: u32) -> DoseEvidence {
     let mut evidence = DoseEvidence::default();
-    let passes: Vec<(u32, [u64; 4], Vec<usize>)> = if adaptive {
-        vec![(configurations, [42, 7, 13, 29], (0..8).collect())]
-    } else {
-        vec![
-            (configurations, [42, 7, 13, 29], vec![0, 1, 2, 4, 5, 6]),
-            (seirs_configurations, [101, 103, 107, 31], vec![3, 7]),
-        ]
-    };
-    for (draws, seeds, models) in passes {
-        let mut generator = Generator(seeds[0]);
-        let mut omega_generator = Generator(seeds[1]);
-        let mut schedule_generator = Generator(seeds[2]);
-        let mut vaccine_generator = Generator(seeds[3]);
-        for _ in 0..draws {
-            let draw = draw_vaccinated(
-                &mut generator,
-                &mut omega_generator,
-                &mut schedule_generator,
-            );
-            let efficacy = vaccine_generator.unit();
-            let waning = if vaccine_generator.unit() < 0.5 {
-                0.0
-            } else {
-                vaccine_generator.unit() * 2.1
-            };
-            let changes = draw.changes.map(|(day, value)| (day, 50.0 * value));
-            let schedule = DoseSchedule::new(&changes).unwrap();
-            let (beta, sigma, gamma, omega) = (draw.beta, draw.sigma, draw.gamma, draw.omega);
-            let (sir0, seir0) = (draw.sir0, draw.seir0);
-            let sirv0 = SirvState {
-                susceptible: sir0.susceptible,
-                infected: sir0.infected,
-                recovered: sir0.recovered,
-                vaccinated: 0.0,
-            };
-            let seirv0 = SeirvState {
-                susceptible: seir0.susceptible,
-                exposed: seir0.exposed,
-                infected: seir0.infected,
-                recovered: seir0.recovered,
-                vaccinated: 0.0,
-            };
-            let (e, d) = (&mut evidence, draw.duration);
-            for &model in &models {
-                match model {
-                    0 => dose_row(
-                        e,
-                        0,
-                        adaptive,
-                        simulate_sir,
-                        SirParameters {
-                            beta_per_day: beta,
-                            gamma_per_day: gamma,
-                            mu_per_day: 0.0,
-                        },
-                        sir0,
-                        &schedule,
-                        d,
-                        sir_dose_entries,
-                    ),
-                    1 => dose_row(
-                        e,
-                        1,
-                        adaptive,
-                        simulate_seir,
-                        SeirParameters {
-                            beta_per_day: beta,
-                            sigma_per_day: sigma,
-                            gamma_per_day: gamma,
-                            mu_per_day: 0.0,
-                        },
-                        seir0,
-                        &schedule,
-                        d,
-                        seir_dose_entries,
-                    ),
-                    2 => dose_row(
-                        e,
-                        2,
-                        adaptive,
-                        simulate_sirs,
-                        SirsParameters {
-                            beta_per_day: beta,
-                            gamma_per_day: gamma,
-                            omega_per_day: omega,
-                            mu_per_day: 0.0,
-                        },
-                        sir0,
-                        &schedule,
-                        d,
-                        sir_dose_entries,
-                    ),
-                    3 => dose_row(
-                        e,
-                        3,
-                        adaptive,
-                        simulate_seirs,
-                        SeirsParameters {
-                            beta_per_day: beta,
-                            sigma_per_day: sigma,
-                            gamma_per_day: gamma,
-                            omega_per_day: omega,
-                            mu_per_day: 0.0,
-                        },
-                        seir0,
-                        &schedule,
-                        d,
-                        seir_dose_entries,
-                    ),
-                    4 => dose_row(
-                        e,
-                        4,
-                        adaptive,
-                        simulate_sirv,
-                        SirvParameters {
-                            beta_per_day: beta,
-                            gamma_per_day: gamma,
-                            mu_per_day: 0.0,
-                            vaccine_efficacy: efficacy,
-                            vaccine_waning_per_day: waning,
-                            birth_vaccination_coverage: 0.0,
-                        },
-                        sirv0,
-                        &schedule,
-                        d,
-                        sirv_entries,
-                    ),
-                    5 => dose_row(
-                        e,
-                        5,
-                        adaptive,
-                        simulate_seirv,
-                        SeirvParameters {
-                            beta_per_day: beta,
-                            sigma_per_day: sigma,
-                            gamma_per_day: gamma,
-                            mu_per_day: 0.0,
-                            vaccine_efficacy: efficacy,
-                            vaccine_waning_per_day: waning,
-                            birth_vaccination_coverage: 0.0,
-                        },
-                        seirv0,
-                        &schedule,
-                        d,
-                        seirv_entries,
-                    ),
-                    6 => dose_row(
-                        e,
-                        6,
-                        adaptive,
-                        simulate_sirsv,
-                        SirsvParameters {
-                            beta_per_day: beta,
-                            gamma_per_day: gamma,
-                            omega_per_day: omega,
-                            mu_per_day: 0.0,
-                            vaccine_efficacy: efficacy,
-                            vaccine_waning_per_day: waning,
-                            birth_vaccination_coverage: 0.0,
-                        },
-                        sirv0,
-                        &schedule,
-                        d,
-                        sirv_entries,
-                    ),
-                    _ => dose_row(
-                        e,
-                        7,
-                        adaptive,
-                        simulate_seirsv,
-                        SeirsvParameters {
-                            beta_per_day: beta,
-                            sigma_per_day: sigma,
-                            gamma_per_day: gamma,
-                            omega_per_day: omega,
-                            mu_per_day: 0.0,
-                            vaccine_efficacy: efficacy,
-                            vaccine_waning_per_day: waning,
-                            birth_vaccination_coverage: 0.0,
-                        },
-                        seirv0,
-                        &schedule,
-                        d,
-                        seirv_entries,
-                    ),
-                }
-            }
-        }
+    let mut generator = Generator(42);
+    let mut omega_generator = Generator(7);
+    let mut schedule_generator = Generator(13);
+    let mut vaccine_generator = Generator(29);
+    for _ in 0..configurations {
+        let draw = draw_vaccinated(
+            &mut generator,
+            &mut omega_generator,
+            &mut schedule_generator,
+        );
+        let efficacy = vaccine_generator.unit();
+        let waning = if vaccine_generator.unit() < 0.5 {
+            0.0
+        } else {
+            vaccine_generator.unit() * 2.1
+        };
+        let changes = draw.changes.map(|(day, value)| (day, 50.0 * value));
+        let schedule = DoseSchedule::new(&changes).unwrap();
+        let (beta, sigma, gamma, omega) = (draw.beta, draw.sigma, draw.gamma, draw.omega);
+        let (sir0, seir0) = (draw.sir0, draw.seir0);
+        let sirv0 = SirvState {
+            susceptible: sir0.susceptible,
+            infected: sir0.infected,
+            recovered: sir0.recovered,
+            vaccinated: 0.0,
+        };
+        let seirv0 = SeirvState {
+            susceptible: seir0.susceptible,
+            exposed: seir0.exposed,
+            infected: seir0.infected,
+            recovered: seir0.recovered,
+            vaccinated: 0.0,
+        };
+        let (e, d) = (&mut evidence, draw.duration);
+        let sir = SirParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+            mu_per_day: 0.0,
+        };
+        dose_row(
+            e,
+            0,
+            simulate_sir,
+            sir,
+            sir0,
+            &schedule,
+            d,
+            sir_dose_entries,
+        );
+        let seir = SeirParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+            mu_per_day: 0.0,
+        };
+        dose_row(
+            e,
+            1,
+            simulate_seir,
+            seir,
+            seir0,
+            &schedule,
+            d,
+            seir_dose_entries,
+        );
+        let sirs = SirsParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+            mu_per_day: 0.0,
+        };
+        dose_row(
+            e,
+            2,
+            simulate_sirs,
+            sirs,
+            sir0,
+            &schedule,
+            d,
+            sir_dose_entries,
+        );
+        let seirs = SeirsParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+            mu_per_day: 0.0,
+        };
+        dose_row(
+            e,
+            3,
+            simulate_seirs,
+            seirs,
+            seir0,
+            &schedule,
+            d,
+            seir_dose_entries,
+        );
+        let sirv = SirvParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+            mu_per_day: 0.0,
+            vaccine_efficacy: efficacy,
+            vaccine_waning_per_day: waning,
+            birth_vaccination_coverage: 0.0,
+        };
+        dose_row(e, 4, simulate_sirv, sirv, sirv0, &schedule, d, sirv_entries);
+        let seirv = SeirvParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+            mu_per_day: 0.0,
+            vaccine_efficacy: efficacy,
+            vaccine_waning_per_day: waning,
+            birth_vaccination_coverage: 0.0,
+        };
+        dose_row(
+            e,
+            5,
+            simulate_seirv,
+            seirv,
+            seirv0,
+            &schedule,
+            d,
+            seirv_entries,
+        );
+        let sirsv = SirsvParameters {
+            beta_per_day: beta,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+            mu_per_day: 0.0,
+            vaccine_efficacy: efficacy,
+            vaccine_waning_per_day: waning,
+            birth_vaccination_coverage: 0.0,
+        };
+        dose_row(
+            e,
+            6,
+            simulate_sirsv,
+            sirsv,
+            sirv0,
+            &schedule,
+            d,
+            sirv_entries,
+        );
+        let seirsv = SeirsvParameters {
+            beta_per_day: beta,
+            sigma_per_day: sigma,
+            gamma_per_day: gamma,
+            omega_per_day: omega,
+            mu_per_day: 0.0,
+            vaccine_efficacy: efficacy,
+            vaccine_waning_per_day: waning,
+            birth_vaccination_coverage: 0.0,
+        };
+        dose_row(
+            e,
+            7,
+            simulate_seirsv,
+            seirsv,
+            seirv0,
+            &schedule,
+            d,
+            seirv_entries,
+        );
     }
     evidence
 }
 
-fn report_doses(label: &str, evidence: &DoseEvidence, adaptive: bool) {
+#[test]
+#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
+fn adaptive_evidence_with_doses() {
+    let evidence = gather_doses(evidence_draws(250_000, "EVIDENCE_DRAWS"));
     for model in 0..8 {
         println!(
-            "{label}: {} accepted {}, flagged {}, failed {}, ran out {}",
+            "doses, adaptive: {} completed {}, flagged {}, failed {}, ran out {}",
             DOSE_MODELS[model],
-            evidence.accepted[model],
+            evidence.completed[model],
             evidence.flagged[model],
             evidence.failed[model],
             evidence.depleted[model]
@@ -2652,39 +2611,20 @@ fn report_doses(label: &str, evidence: &DoseEvidence, adaptive: bool) {
         "{:#?}",
         evidence.lines
     );
-    if adaptive {
-        assert!(
-            evidence.failed.iter().all(|&count| count == 0),
-            "{:#?}",
-            evidence.lines
-        );
-    }
-    // Enough runs, and enough of them run out, that a pass tests the event.
+    assert!(
+        evidence.failed.iter().all(|&count| count == 0),
+        "{:#?}",
+        evidence.lines
+    );
+    // Enough runs in which a campaign ran out that a pass tests the event.
+    // (Not a fixed share: in the waning models, immunity that wanes keeps
+    // resupplying the susceptibles, and most campaigns never run out.)
     for model in 0..8 {
-        assert!(evidence.accepted[model] >= 3_000, "{:?}", evidence.accepted);
         assert!(
-            4 * evidence.depleted[model] >= evidence.accepted[model],
+            evidence.depleted[model] >= 1_000,
             "{:?} of {:?} ran out",
             evidence.depleted,
-            evidence.accepted
+            evidence.completed
         );
     }
-}
-
-#[test]
-#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
-fn stability_evidence_with_doses() {
-    let evidence = gather_doses(
-        evidence_draws(250_000, "EVIDENCE_DRAWS"),
-        evidence_draws(2_000_000, "EVIDENCE_SEIRSV_DRAWS"),
-        false,
-    );
-    report_doses("doses, fixed step", &evidence, false);
-}
-
-#[test]
-#[ignore = "minutes in release mode; run with --release -- --ignored --nocapture"]
-fn adaptive_evidence_with_doses() {
-    let evidence = gather_doses(evidence_draws(250_000, "EVIDENCE_DRAWS"), 0, true);
-    report_doses("doses, adaptive", &evidence, true);
 }

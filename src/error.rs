@@ -84,6 +84,10 @@ pub enum SimulationError {
     /// A dose schedule and a vaccination schedule were both attached to the
     /// same settings; a run takes one or the other.
     ConflictingVaccinationSchedules,
+    /// A dose schedule was attached to fixed-step settings; it needs
+    /// [`SimulationSettings::adaptive`](crate::SimulationSettings::adaptive)
+    /// settings, whose error control finds the day the susceptibles run out.
+    DosesNeedAdaptiveStep,
 }
 
 impl fmt::Display for SimulationError {
@@ -152,6 +156,9 @@ impl fmt::Display for SimulationError {
             Self::ConflictingVaccinationSchedules => f.write_str(
                 "a run takes a dose schedule or a vaccination schedule, not both",
             ),
+            Self::DosesNeedAdaptiveStep => {
+                f.write_str("a dose schedule needs adaptive settings, not a fixed timestep")
+            }
         }
     }
 }
