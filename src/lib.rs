@@ -49,8 +49,16 @@ pub use error::SimulationError;
 pub use metrics::EpidemicMetrics;
 pub use models::seir::{SeirParameters, SeirState, estimate_seir_step_error, simulate_seir};
 pub use models::seirs::{SeirsParameters, estimate_seirs_step_error, simulate_seirs};
+pub use models::seirv::{
+    SeirsvParameters, SeirvParameters, SeirvState, estimate_seirsv_step_error,
+    estimate_seirv_step_error, simulate_seirsv, simulate_seirv,
+};
 pub use models::sir::{SirParameters, SirState, estimate_sir_step_error, simulate_sir};
 pub use models::sirs::{SirsParameters, estimate_sirs_step_error, simulate_sirs};
+pub use models::sirv::{
+    SirsvParameters, SirvParameters, SirvState, estimate_sirsv_step_error,
+    estimate_sirv_step_error, simulate_sirsv, simulate_sirv,
+};
 pub use models::sis::{SisParameters, SisState, estimate_sis_step_error, simulate_sis};
 pub use result::{Observation, SimulationDiagnostics, SimulationResult};
 pub use schedule::{SeasonalForcing, TransmissionSchedule, VaccinationSchedule};

@@ -10,8 +10,10 @@ use crate::validation;
 
 pub(crate) mod seir;
 pub(crate) mod seirs;
+pub(crate) mod seirv;
 pub(crate) mod sir;
 pub(crate) mod sirs;
+pub(crate) mod sirv;
 pub(crate) mod sis;
 
 /// What a compartmental model contributes to the shared pipeline in
