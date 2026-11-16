@@ -268,19 +268,23 @@ where
                 next_record += 1;
             }
 
-            let proposed = if rejected_last {
-                // No growth right after a rejection.
-                step * factor.min(1.0)
-            } else {
-                step * factor
-            };
-            // A step shortened to reach a stop says nothing against the step
-            // in use.
-            step_size = if step < step_size && !rejected_last {
-                proposed.max(step_size)
-            } else {
-                proposed
-            };
+            // A step cut short by a dose campaign running out says nothing
+            // about the step size: the next step keeps the one in use.
+            if !depletes {
+                let proposed = if rejected_last {
+                    // No growth right after a rejection.
+                    step * factor.min(1.0)
+                } else {
+                    step * factor
+                };
+                // A step shortened to reach a stop says nothing against the
+                // step in use.
+                step_size = if step < step_size && !rejected_last {
+                    proposed.max(step_size)
+                } else {
+                    proposed
+                };
+            }
             rejected_last = false;
             state = trial.state;
             // After a depletion the end slope belongs to the campaign.
