@@ -81,6 +81,9 @@ pub enum SimulationError {
     /// [`SimulationSettings::adaptive`](crate::SimulationSettings::adaptive)
     /// settings.
     SeasonalForcingNeedsAdaptiveStep,
+    /// A dose schedule and a vaccination schedule were both attached to the
+    /// same settings; a run takes one or the other.
+    ConflictingVaccinationSchedules,
 }
 
 impl fmt::Display for SimulationError {
@@ -146,6 +149,9 @@ impl fmt::Display for SimulationError {
             Self::SeasonalForcingNeedsAdaptiveStep => {
                 f.write_str("seasonal forcing needs adaptive settings, not a fixed timestep")
             }
+            Self::ConflictingVaccinationSchedules => f.write_str(
+                "a run takes a dose schedule or a vaccination schedule, not both",
+            ),
         }
     }
 }

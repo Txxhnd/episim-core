@@ -50,6 +50,12 @@ pub struct SimulationDiagnostics {
     /// `64 * f64::EPSILON * max(N0, 1)`. Such values are reported unchanged
     /// in the trajectory, never clipped to zero.
     pub tolerated_negative_value_count: usize,
+    /// Number of times a dose campaign ran out of susceptibles and stopped;
+    /// 0 without a [`DoseSchedule`](crate::DoseSchedule).
+    pub vaccination_depletions: usize,
+    /// Day on which a dose campaign first ran out of susceptibles, if one
+    /// did.
+    pub first_vaccination_depletion_day: Option<f64>,
 }
 
 /// Complete outcome of a simulation.

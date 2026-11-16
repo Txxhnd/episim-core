@@ -1,5 +1,5 @@
 use crate::error::SimulationError;
-use crate::schedule::{SeasonalForcing, TransmissionSchedule, VaccinationSchedule};
+use crate::schedule::{DoseSchedule, SeasonalForcing, TransmissionSchedule, VaccinationSchedule};
 
 const DEFAULT_MAX_STEPS: usize = 1_000_000;
 
@@ -21,6 +21,7 @@ pub struct SimulationSettings {
     transmission_schedule: Option<TransmissionSchedule>,
     vaccination_schedule: Option<VaccinationSchedule>,
     seasonal_forcing: Option<SeasonalForcing>,
+    dose_schedule: Option<DoseSchedule>,
 }
 
 /// How a fixed-step run advances and records.
@@ -92,6 +93,7 @@ impl SimulationSettings {
             transmission_schedule: None,
             vaccination_schedule: None,
             seasonal_forcing: None,
+            dose_schedule: None,
         })
     }
 
@@ -154,6 +156,7 @@ impl SimulationSettings {
             transmission_schedule: None,
             vaccination_schedule: None,
             seasonal_forcing: None,
+            dose_schedule: None,
         })
     }
 
@@ -338,6 +341,9 @@ impl SimulationSettings {
         self,
         schedule: VaccinationSchedule,
     ) -> Result<Self, SimulationError> {
+        if self.dose_schedule.is_some() {
+            return Err(SimulationError::ConflictingVaccinationSchedules);
+        }
         self.check_on_step_grid(schedule.changes())?;
         Ok(Self {
             vaccination_schedule: Some(schedule),
@@ -400,6 +406,100 @@ impl SimulationSettings {
     pub(crate) fn forced(&self) -> bool {
         self.seasonal_forcing
             .is_some_and(|forcing| forcing.amplitude() > 0.0)
+    }
+
+    /// Gives susceptibles the doses of `schedule` each day over the run,
+    /// moving them to the recovered compartment (or, in the vaccine models,
+    /// to the vaccinated one). The flow is constant, not a fraction of the
+    /// susceptibles, so it would drive them below zero; instead the run
+    /// stops the campaign exactly when they run out, and it stays stopped
+    /// until the next change of the schedule. Every dose counts in the
+    /// cumulative vaccinations. The diagnostics report how often and when
+    /// a campaign ran out.
+    ///
+    /// As for the other schedules, every change must fall on the step grid
+    /// of fixed-step settings; day 0 always does. SIS returns
+    /// [`SimulationError::VaccinationWithoutImmunity`]. A run under a dose
+    /// schedule reports no `final_size_fraction` and no
+    /// `endemic_prevalence`.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::ConflictingVaccinationSchedules`] if a
+    /// vaccination schedule is attached, and
+    /// [`SimulationError::ScheduleChangeOffStepGrid`] with the first day that
+    /// is not a whole number of steps.
+    ///
+    /// # Examples
+    ///
+    /// ```
+    /// use episim_core::{DoseSchedule, SimulationError, SimulationSettings, VaccinationSchedule};
+    ///
+    /// let campaign = DoseSchedule::new(&[(0.0, 20.0)])?;
+    /// let settings = SimulationSettings::new(160.0, 0.25)?.with_dose_schedule(campaign.clone())?;
+    /// assert_eq!(settings.dose_schedule(), Some(&campaign));
+    ///
+    /// let rate = VaccinationSchedule::new(&[(0.0, 0.01)])?;
+    /// assert_eq!(
+    ///     settings.with_vaccination_schedule(rate),
+    ///     Err(SimulationError::ConflictingVaccinationSchedules)
+    /// );
+    /// # Ok::<(), SimulationError>(())
+    /// ```
+    pub fn with_dose_schedule(self, schedule: DoseSchedule) -> Result<Self, SimulationError> {
+        if self.vaccination_schedule.is_some() {
+            return Err(SimulationError::ConflictingVaccinationSchedules);
+        }
+        self.check_on_step_grid(schedule.changes())?;
+        Ok(Self {
+            dose_schedule: Some(schedule),
+            ..self
+        })
+    }
+
+    /// The dose schedule, if one was attached.
+    pub fn dose_schedule(&self) -> Option<&DoseSchedule> {
+        self.dose_schedule.as_ref()
+    }
+
+    /// The dose schedule's changes that take effect before the end of the run.
+    fn dose_changes_in_run(&self) -> impl Iterator<Item = &(f64, f64)> {
+        self.dose_schedule
+            .iter()
+            .flat_map(DoseSchedule::changes)
+            .filter(|&&(day, _)| day < self.duration_days)
+    }
+
+    /// Whether any dose is given during the run.
+    pub(crate) fn gives_doses(&self) -> bool {
+        self.dose_changes_in_run().any(|&(_, doses)| doses > 0.0)
+    }
+
+    /// The doses per day for the step that starts at `start_index` steps,
+    /// and the number of the dose schedule's segment it lies in (the count
+    /// of changes in force), matched by step index as the other schedules.
+    pub(crate) fn doses_for_step(&self, step_days: f64, start_index: usize) -> (usize, f64) {
+        self.dose_schedule.as_ref().map_or((0, 0.0), |schedule| {
+            let changes = schedule.changes();
+            let segment = changes
+                .partition_point(|&(day, _)| (day / step_days).round() <= start_index as f64);
+            (
+                segment,
+                segment.checked_sub(1).map_or(0.0, |last| changes[last].1),
+            )
+        })
+    }
+
+    /// The doses per day in force on `day`, and the number of the dose
+    /// schedule's segment it lies in.
+    pub(crate) fn doses_at(&self, day: f64) -> (usize, f64) {
+        self.dose_schedule.as_ref().map_or((0, 0.0), |schedule| {
+            let changes = schedule.changes();
+            let segment = changes.partition_point(|&(change_day, _)| {
+                change_day - day <= 4.0 * f64::EPSILON * change_day
+            });
+            (segment, schedule.doses_at(day))
+        })
     }
 
     /// The vaccination schedule, if one was attached.
@@ -466,6 +566,7 @@ impl SimulationSettings {
         let mut days: Vec<f64> = self
             .changes_in_run()
             .chain(self.vaccination_changes_in_run())
+            .chain(self.dose_changes_in_run())
             .map(|&(day, _)| day)
             .filter(|&day| day > 0.0)
             .collect();
@@ -493,7 +594,7 @@ impl SimulationSettings {
     /// the end of the run count: a rate first in force afterwards changes
     /// nothing.
     pub(crate) fn vaccinates(&self) -> bool {
-        self.largest_vaccination_rate() > 0.0
+        self.largest_vaccination_rate() > 0.0 || self.gives_doses()
     }
 
     /// Largest multiplier in force at any time during the run, at least 1.

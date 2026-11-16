@@ -61,7 +61,7 @@ pub use models::sirv::{
 };
 pub use models::sis::{SisParameters, SisState, estimate_sis_step_error, simulate_sis};
 pub use result::{Observation, SimulationDiagnostics, SimulationResult};
-pub use schedule::{SeasonalForcing, TransmissionSchedule, VaccinationSchedule};
+pub use schedule::{DoseSchedule, SeasonalForcing, TransmissionSchedule, VaccinationSchedule};
 pub use settings::SimulationSettings;
 
 // Runs the Rust examples in the Markdown documentation as doctests.

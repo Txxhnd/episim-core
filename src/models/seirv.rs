@@ -226,6 +226,7 @@ fn seir_family_derivative(
     rates: &VaccineRates,
     beta: f64,
     vaccination_rate: f64,
+    doses_per_day: f64,
     population: f64,
     [susceptible, exposed, infected, recovered, vaccinated, _]: [f64; 6],
 ) -> [f64; 6] {
@@ -238,7 +239,7 @@ fn seir_family_derivative(
     let recovery_flow = rates.gamma * infected;
     let waning_flow = rates.omega * recovered;
     let vaccine_waning_flow = rates.waning * vaccinated;
-    let vaccination_flow = vaccination_rate * susceptible;
+    let vaccination_flow = vaccination_rate * susceptible + doses_per_day;
     let mu = rates.mu;
     // A fraction of births is vaccinated: they enter V instead of S. With no
     // coverage this is 0.0, and subtracting it changes nothing.
@@ -315,6 +316,7 @@ macro_rules! seir_family_model {
                 &self,
                 beta_per_day: f64,
                 vaccination_rate: f64,
+                doses_per_day: f64,
                 population: f64,
                 values: [f64; 6],
             ) -> [f64; 6] {
@@ -322,6 +324,7 @@ macro_rules! seir_family_model {
                     &self.rates(),
                     beta_per_day,
                     vaccination_rate,
+                    doses_per_day,
                     population,
                     values,
                 )
@@ -338,11 +341,13 @@ macro_rules! seir_family_model {
             fn vaccination_count_flow(
                 &self,
                 vaccination_rate: f64,
+                doses_per_day: f64,
                 population: f64,
                 values: &[f64],
             ) -> f64 {
                 // Doses at birth count as vaccinations given.
                 vaccination_rate * values[0]
+                    + doses_per_day
                     + self.birth_vaccination_coverage * self.mu_per_day * population
             }
 

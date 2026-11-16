@@ -1,7 +1,9 @@
 use crate::error::SimulationError;
 use crate::result::{Observation, SimulationDiagnostics};
 use crate::settings::{AdaptiveStep, SimulationSettings};
-use crate::simulation::driver::{SimulationOutput, check_state, reserve_trajectory};
+use crate::simulation::driver::{
+    SimulationOutput, check_state, depletion_step, reserve_trajectory,
+};
 use crate::solver::dp54::dp54_step;
 
 /// A step grows or shrinks by this safety factor times the factor the error
@@ -42,7 +44,7 @@ pub(crate) fn run_adaptive<const N: usize, const COUNTS: usize, S, D, C>(
     compartment_names: &[&'static str],
 ) -> Result<SimulationOutput<S>, SimulationError>
 where
-    D: Fn(f64, f64, f64, [f64; N]) -> [f64; N],
+    D: Fn(f64, f64, f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
     const { assert!(COUNTS == 1 || COUNTS == 2, "one or two counts") };
@@ -93,6 +95,8 @@ where
         maximum_absolute_population_drift: 0.0,
         maximum_relative_population_drift: 0.0,
         tolerated_negative_value_count: 0,
+        vaccination_depletions: 0,
+        first_vaccination_depletion_day: None,
     };
     let observe = |time_days, state: [f64; N]| Observation {
         time_days,
@@ -128,11 +132,21 @@ where
     stops.push(duration);
     let mut step_size = 0.0;
     let mut rejected_last = false;
+    // The dose schedule's segment whose campaign ran out of susceptibles; it
+    // stays stopped until the next change of the schedule.
+    let mut depleted_segment = None;
     for (segment, &stop) in stops.iter().enumerate() {
         let multiplier = settings.multiplier_at(time);
         let vaccination_rate = settings.vaccination_rate_at(time);
-        let slope_at =
-            |time: f64, values: [f64; N]| derivative(time, multiplier, vaccination_rate, values);
+        let (dose_segment, scheduled_doses) = settings.doses_at(time);
+        let doses = std::cell::Cell::new(if depleted_segment == Some(dose_segment) {
+            0.0
+        } else {
+            scheduled_doses
+        });
+        let slope_at = |time: f64, values: [f64; N]| {
+            derivative(time, multiplier, vaccination_rate, doses.get(), values)
+        };
         // Evaluated afresh at every stop: the end slope of the step before
         // belongs to the parameters of the segment before.
         let mut slope = slope_at(time, state);
@@ -181,7 +195,7 @@ where
             if time + step == time {
                 return Err(SimulationError::TimeStepTooSmall);
             }
-            let trial = dp54_step(time, state, slope, step, slope_at)?;
+            let mut trial = dp54_step(time, state, slope, step, slope_at)?;
             let error = root_mean_square(&|i| trial.error[i] / scale(i, &state, &trial.state));
             let factor = if error == 0.0 {
                 LARGEST_FACTOR
@@ -198,6 +212,33 @@ where
                 continue;
             }
 
+            // A dose campaign that would take the susceptibles below 0 within
+            // this step: take the step only as far as they last (a shorter
+            // step than one error control accepted), and stop the campaign
+            // there, as at a schedule change.
+            let mut step = step;
+            let depletes = doses.get() > 0.0 && trial.state[0] < 0.0;
+            if depletes {
+                step = depletion_step(step, |length| {
+                    dp54_step(time, state, slope, length, slope_at)
+                        .ok()
+                        .map(|shorter| shorter.state[0])
+                });
+                diagnostics.vaccination_depletions += 1;
+                diagnostics
+                    .first_vaccination_depletion_day
+                    .get_or_insert(time + step);
+                depleted_segment = Some(dose_segment);
+                doses.set(0.0);
+                if step == 0.0 {
+                    // Already out of susceptibles at the start of the step.
+                    slope = slope_at(time, state);
+                    continue;
+                }
+                doses.set(scheduled_doses);
+                trial = dp54_step(time, state, slope, step, slope_at)?;
+                doses.set(0.0);
+            }
             diagnostics.steps_executed += 1;
             let landed = step == remaining;
             let end = if landed { stop } else { time + step };
@@ -242,7 +283,12 @@ where
             };
             rejected_last = false;
             state = trial.state;
-            slope = trial.end_slope;
+            // After a depletion the end slope belongs to the campaign.
+            slope = if depletes {
+                slope_at(end, trial.state)
+            } else {
+                trial.end_slope
+            };
             time = end;
         }
     }
@@ -286,7 +332,7 @@ mod tests {
             settings,
             controls(settings),
             1.0,
-            |time, multiplier, _, [a, b, _]| {
+            |time, multiplier, _, _, [a, b, _]| {
                 let [da, db] = derivative(time, multiplier, [a, b]);
                 [da, db, 0.0]
             },

@@ -58,22 +58,26 @@ pub(crate) trait Model<const N: usize> {
     }
     /// The doses given per day in `values` (compartments first), for the
     /// cumulative vaccinations: `vaccination_rate` times the susceptibles,
-    /// which every model holds first, plus any vaccination at birth.
+    /// which every model holds first, plus the doses of a dose schedule,
+    /// plus any vaccination at birth.
     fn vaccination_count_flow(
         &self,
         vaccination_rate: f64,
+        doses_per_day: f64,
         _population: f64,
         values: &[f64],
     ) -> f64 {
-        vaccination_rate * values[0]
+        vaccination_rate * values[0] + doses_per_day
     }
     /// Derivative of the compartments and of the cumulative infections when
-    /// the transmission rate is `beta` and a fraction `vaccination_rate` of
-    /// susceptibles is vaccinated per day.
+    /// the transmission rate is `beta`, a fraction `vaccination_rate` of
+    /// susceptibles is vaccinated per day, and `doses_per_day` more doses go
+    /// to susceptibles (0 without a dose schedule).
     fn derivative(
         &self,
         beta: f64,
         vaccination_rate: f64,
+        doses_per_day: f64,
         population: f64,
         values: [f64; N],
     ) -> [f64; N];
@@ -133,11 +137,12 @@ impl<const N: usize, const W: usize, M: Model<N>> Model<W> for Counting<'_, N, M
     fn vaccination_count_flow(
         &self,
         vaccination_rate: f64,
+        doses_per_day: f64,
         population: f64,
         values: &[f64],
     ) -> f64 {
         self.0
-            .vaccination_count_flow(vaccination_rate, population, values)
+            .vaccination_count_flow(vaccination_rate, doses_per_day, population, values)
     }
 
     fn validate(&self) -> Result<(), SimulationError> {
@@ -174,14 +179,17 @@ impl<const N: usize, const W: usize, M: Model<N>> Model<W> for Counting<'_, N, M
         &self,
         beta: f64,
         vaccination_rate: f64,
+        doses_per_day: f64,
         population: f64,
         values: [f64; W],
     ) -> [f64; W] {
         let own: [f64; N] = std::array::from_fn(|i| values[i]);
-        let inner = self.0.derivative(beta, vaccination_rate, population, own);
-        let vaccination_flow = self
+        let inner = self
             .0
-            .vaccination_count_flow(vaccination_rate, population, &own);
+            .derivative(beta, vaccination_rate, doses_per_day, population, own);
+        let vaccination_flow =
+            self.0
+                .vaccination_count_flow(vaccination_rate, doses_per_day, population, &own);
         std::array::from_fn(|i| if i < N { inner[i] } else { vaccination_flow })
     }
 
@@ -248,10 +256,12 @@ fn run<const N: usize, const COUNTS: usize, M: Model<N>>(
     let vaccinates = settings.vaccinates();
     let forcing = settings.seasonal_forcing().copied();
     let forced = settings.forced();
-    let derivative = |multiplier: f64, vaccination_rate: f64, values: [f64; N]| {
+    let gives_doses = settings.gives_doses();
+    let derivative = |multiplier: f64, vaccination_rate: f64, doses: f64, values: [f64; N]| {
         model.derivative(
             model.beta() * multiplier,
             vaccination_rate,
+            doses,
             population,
             values,
         )
@@ -277,12 +287,12 @@ fn run<const N: usize, const COUNTS: usize, M: Model<N>>(
             &settings,
             adaptive,
             validation::largest_stable_step(limiting_rate),
-            |time, multiplier, vaccination_rate, values| {
+            |time, multiplier, vaccination_rate, doses, values| {
                 let multiplier = match forcing {
                     Some(forcing) => multiplier * forcing.multiplier_at(time),
                     None => multiplier,
                 };
-                derivative(multiplier, vaccination_rate, values)
+                derivative(multiplier, vaccination_rate, doses, values)
             },
             M::from_array,
             M::COMPARTMENTS,
@@ -307,8 +317,9 @@ fn run<const N: usize, const COUNTS: usize, M: Model<N>>(
     if varies_transmission || vaccinates || forced {
         metrics.final_size_fraction = None;
     }
-    // A forced model has no equilibrium to settle at.
-    if forced {
+    // A forced model has no equilibrium to settle at, and the equilibrium
+    // formulas assume a per-capita vaccination rate, not a number of doses.
+    if forced || gives_doses {
         metrics.endemic_prevalence = None;
     }
     Ok(SimulationResult {

@@ -41,7 +41,7 @@ pub(crate) fn run_simulation<const N: usize, const COUNTS: usize, S, D, C>(
     compartment_names: &[&'static str],
 ) -> Result<SimulationOutput<S>, SimulationError>
 where
-    D: Fn(f64, f64, [f64; N]) -> [f64; N],
+    D: Fn(f64, f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
     const { assert!(COUNTS == 1 || COUNTS == 2, "one or two counts") };
@@ -80,10 +80,15 @@ where
         maximum_absolute_population_drift: 0.0,
         maximum_relative_population_drift: 0.0,
         tolerated_negative_value_count: 0,
+        vaccination_depletions: 0,
+        first_vaccination_depletion_day: None,
     };
 
     let mut state = initial;
     let mut time = 0.0;
+    // The dose schedule's segment whose campaign ran out of susceptibles; it
+    // stays stopped until the next change of the schedule.
+    let mut depleted_segment = None;
     check_state(
         &state[..compartments],
         compartment_names,
@@ -96,13 +101,55 @@ where
         // one vaccination rate hold for the whole step and RK4 keeps its order.
         let multiplier = settings.multiplier_for_step(step, index - 1);
         let vaccination_rate = settings.vaccination_rate_for_step(step, index - 1);
+        let (dose_segment, scheduled_doses) = settings.doses_for_step(step, index - 1);
         // A step-error estimate's refined run splits every step, including a
         // shortened final one, into equal substeps; each is checked.
         let substep = step.min(duration - time) / substeps as f64;
         for substep_index in 0..substeps {
-            state = rk4_step(state, substep, |values| {
-                derivative(multiplier, vaccination_rate, values)
-            })?;
+            let doses = if depleted_segment == Some(dose_segment) {
+                0.0
+            } else {
+                scheduled_doses
+            };
+            let take = |state: [f64; N], length: f64, doses: f64| {
+                rk4_step(state, length, |values| {
+                    derivative(multiplier, vaccination_rate, doses, values)
+                })
+            };
+            let next = take(state, substep, doses)?;
+            state = if doses > 0.0 && next[0] < 0.0 {
+                // The campaign would take the susceptibles below 0 within this
+                // step: take the step only as far as they last, stop the
+                // campaign there, and finish the step without it.
+                let length = depletion_step(substep, |length| {
+                    take(state, length, doses).ok().map(|values| values[0])
+                });
+                let at_depletion = if length > 0.0 {
+                    let values = take(state, length, doses)?;
+                    check_state(
+                        &values[..compartments],
+                        compartment_names,
+                        population,
+                        &mut diagnostics,
+                    )?;
+                    values
+                } else {
+                    state
+                };
+                depleted_segment = Some(dose_segment);
+                diagnostics.vaccination_depletions += 1;
+                let start = time + substep_index as f64 * substep;
+                diagnostics
+                    .first_vaccination_depletion_day
+                    .get_or_insert(start + length);
+                if length < substep {
+                    take(at_depletion, substep - length, 0.0)?
+                } else {
+                    at_depletion
+                }
+            } else {
+                next
+            };
             if substep_index + 1 < substeps {
                 check_state(
                     &state[..compartments],
@@ -134,6 +181,26 @@ where
         trajectory,
         diagnostics,
     })
+}
+
+/// The longest step, at most `full`, after which the susceptibles (the
+/// first entry) are still at least 0: bisection on the step's length to
+/// adjacent floating-point values, `susceptibles_after(length)` taking one
+/// step of that length from the same start (`None` if it fails). Used when a
+/// dose campaign runs out of susceptibles.
+pub(crate) fn depletion_step(full: f64, susceptibles_after: impl Fn(f64) -> Option<f64>) -> f64 {
+    let (mut low, mut high) = (0.0_f64, full);
+    loop {
+        let middle = low + (high - low) / 2.0;
+        if middle <= low || middle >= high {
+            break;
+        }
+        match susceptibles_after(middle) {
+            Some(susceptibles) if susceptibles >= 0.0 => low = middle,
+            _ => high = middle,
+        }
+    }
+    low
 }
 
 /// Number of integration steps needed to reach the duration, rejecting
@@ -239,7 +306,7 @@ mod tests {
             population,
             &settings,
             fixed(&settings),
-            |_, _, [a, b, _]| {
+            |_, _, _, [a, b, _]| {
                 let [da, db] = derivative([a, b]);
                 [da, db, 0.0]
             },
@@ -280,7 +347,7 @@ mod tests {
             100.0,
             &settings(10.0, 1.0),
             fixed(&settings(10.0, 1.0)),
-            |_, _, _| [-1.0, 1.0, 5.0],
+            |_, _, _, _| [-1.0, 1.0, 5.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
         )
@@ -400,7 +467,7 @@ mod tests {
             200.0,
             &settings(10.0, 1.0),
             fixed(&settings(10.0, 1.0)),
-            |_, _, _| [-1.0, 1.0, 0.0],
+            |_, _, _, _| [-1.0, 1.0, 0.0],
             |[a, b, _]| [a, b],
             &["a", "b"],
         );
@@ -446,6 +513,8 @@ mod tests {
             maximum_absolute_population_drift: 0.0,
             maximum_relative_population_drift: 0.0,
             tolerated_negative_value_count: 0,
+            vaccination_depletions: 0,
+            first_vaccination_depletion_day: None,
         };
         check_state(&state, &["a", "b"], population, &mut diagnostics)?;
         Ok(diagnostics.tolerated_negative_value_count)

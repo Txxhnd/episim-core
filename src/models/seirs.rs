@@ -225,6 +225,7 @@ impl Model<5> for SeirsParameters {
         &self,
         beta_per_day: f64,
         vaccination_rate: f64,
+        doses_per_day: f64,
         population: f64,
         [susceptible, exposed, infected, recovered, _]: [f64; 5],
     ) -> [f64; 5] {
@@ -235,7 +236,9 @@ impl Model<5> for SeirsParameters {
         let waning_flow = self.omega_per_day * recovered;
         // Vaccination moves susceptibles straight to the recovered compartment;
         // it is not an infection, so the cumulative count ignores it.
-        let vaccination_flow = vaccination_rate * susceptible;
+        // A dose schedule adds a constant number of doses a day; 0.0 without
+        // one, which leaves the flow as it was.
+        let vaccination_flow = vaccination_rate * susceptible + doses_per_day;
         // Births enter the susceptible compartment at mu * N and every
         // compartment loses mu times its size, so the total stays N. A birth
         // is not an infection, so the cumulative count ignores it.

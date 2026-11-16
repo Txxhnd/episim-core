@@ -135,6 +135,70 @@ impl VaccinationSchedule {
     }
 }
 
+/// A piecewise-constant number of vaccine doses given per day to
+/// susceptibles: a campaign that delivers `doses_at(t)` doses a day, whatever
+/// the number of susceptibles, until they run out.
+///
+/// The doses are 0 until the first change, and a change may fall on day 0.
+/// The doses go to susceptibles only, which is the optimistic case: no dose
+/// is wasted on people who are already immune. When the susceptibles run
+/// out, the campaign stops exactly then, and stays stopped until the next
+/// change of this schedule, even if births or waning immunity bring new
+/// susceptibles. Attach a schedule with
+/// [`SimulationSettings::with_dose_schedule`](crate::SimulationSettings::with_dose_schedule);
+/// a run takes either a dose schedule or a
+/// [`VaccinationSchedule`], not both.
+///
+/// # Examples
+///
+/// ```
+/// use episim_core::DoseSchedule;
+///
+/// // 20 doses a day from day 10 to day 40.
+/// let campaign = DoseSchedule::new(&[(10.0, 20.0), (40.0, 0.0)])?;
+/// assert_eq!(campaign.doses_at(5.0), 0.0);
+/// assert_eq!(campaign.doses_at(10.0), 20.0);
+/// # Ok::<(), episim_core::SimulationError>(())
+/// ```
+#[derive(Debug, Clone, PartialEq)]
+pub struct DoseSchedule {
+    changes: Vec<(f64, f64)>,
+}
+
+impl DoseSchedule {
+    /// Creates a schedule from `(day, doses_per_day)` changes.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`SimulationError::InvalidSchedule`] unless every day is
+    /// finite and at least zero, the days strictly increase, and every number
+    /// of doses is finite and non-negative.
+    pub fn new(changes: &[(f64, f64)]) -> Result<Self, SimulationError> {
+        let mut previous_day = None;
+        for &(day, doses) in changes {
+            let increasing = previous_day.is_none_or(|previous| day > previous);
+            if !(day.is_finite() && day >= 0.0 && increasing && doses.is_finite() && doses >= 0.0) {
+                return Err(SimulationError::InvalidSchedule);
+            }
+            previous_day = Some(day);
+        }
+        Ok(Self {
+            changes: changes.to_vec(),
+        })
+    }
+
+    /// The doses per day in force on `day`: those of the latest change on or
+    /// before `day`, or 0 before the first change.
+    pub fn doses_at(&self, day: f64) -> f64 {
+        value_at(&self.changes, day, 0.0)
+    }
+
+    /// The `(day, doses)` changes, in order.
+    pub(crate) fn changes(&self) -> &[(f64, f64)] {
+        &self.changes
+    }
+}
+
 /// A seasonal multiplier on the transmission rate `beta`,
 /// `m(t) = 1 + amplitude * cos(2 pi (t - peak_day) / period_days)`, for
 /// infections whose transmission rises and falls with the seasons.

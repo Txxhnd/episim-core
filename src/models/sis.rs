@@ -199,6 +199,7 @@ impl Model<3> for SisParameters {
         &self,
         beta_per_day: f64,
         _vaccination_rate: f64,
+        _doses_per_day: f64,
         population: f64,
         [susceptible, infected, _]: [f64; 3],
     ) -> [f64; 3] {
