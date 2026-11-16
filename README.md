@@ -236,6 +236,7 @@ let parameters = SirvParameters {
     mu_per_day: 0.0,
     vaccine_efficacy: 0.8,
     vaccine_waning_per_day: 1.0 / 365.0,
+    birth_vaccination_coverage: 0.0,
 };
 let initial_state = SirvState { susceptible: 990.0, infected: 10.0, recovered: 0.0, vaccinated: 0.0 };
 let settings = SimulationSettings::new(160.0, 0.25)?

@@ -51,6 +51,22 @@ pub(crate) trait Model<const N: usize> {
     /// Whether the model has a recovered compartment that vaccination can
     /// move people into.
     const IMMUNE: bool = true;
+    /// Whether the model vaccinates whatever the settings say: the vaccine
+    /// models with vaccination at birth. Such runs count vaccinations too.
+    fn vaccinates(&self) -> bool {
+        false
+    }
+    /// The doses given per day in `values` (compartments first), for the
+    /// cumulative vaccinations: `vaccination_rate` times the susceptibles,
+    /// which every model holds first, plus any vaccination at birth.
+    fn vaccination_count_flow(
+        &self,
+        vaccination_rate: f64,
+        _population: f64,
+        values: &[f64],
+    ) -> f64 {
+        vaccination_rate * values[0]
+    }
     /// Derivative of the compartments and of the cumulative infections when
     /// the transmission rate is `beta` and a fraction `vaccination_rate` of
     /// susceptibles is vaccinated per day.
@@ -110,6 +126,20 @@ impl<const N: usize, const W: usize, M: Model<N>> Model<W> for Counting<'_, N, M
     const COMPARTMENTS: &'static [&'static str] = M::COMPARTMENTS;
     const IMMUNE: bool = M::IMMUNE;
 
+    fn vaccinates(&self) -> bool {
+        self.0.vaccinates()
+    }
+
+    fn vaccination_count_flow(
+        &self,
+        vaccination_rate: f64,
+        population: f64,
+        values: &[f64],
+    ) -> f64 {
+        self.0
+            .vaccination_count_flow(vaccination_rate, population, values)
+    }
+
     fn validate(&self) -> Result<(), SimulationError> {
         self.0.validate()
     }
@@ -147,13 +177,11 @@ impl<const N: usize, const W: usize, M: Model<N>> Model<W> for Counting<'_, N, M
         population: f64,
         values: [f64; W],
     ) -> [f64; W] {
-        let inner = self.0.derivative(
-            beta,
-            vaccination_rate,
-            population,
-            std::array::from_fn(|i| values[i]),
-        );
-        let vaccination_flow = vaccination_rate * values[0];
+        let own: [f64; N] = std::array::from_fn(|i| values[i]);
+        let inner = self.0.derivative(beta, vaccination_rate, population, own);
+        let vaccination_flow = self
+            .0
+            .vaccination_count_flow(vaccination_rate, population, &own);
         std::array::from_fn(|i| if i < N { inner[i] } else { vaccination_flow })
     }
 
@@ -186,7 +214,7 @@ pub(crate) fn simulate<const N: usize, const W: usize, M: Model<N>>(
     initial_state: M::State,
     settings: SimulationSettings,
 ) -> Result<SimulationResult<M::State>, SimulationError> {
-    if settings.vaccinates() {
+    if settings.vaccinates() || model.vaccinates() {
         run::<W, 2, _>(&Counting::<N, M>(model), initial_state, settings)
     } else {
         run::<N, 1, M>(model, initial_state, settings)

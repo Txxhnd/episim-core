@@ -58,6 +58,13 @@ pub struct EpidemicMetrics {
     /// depend on the simulated duration. `Some` for models in which people
     /// become susceptible again: SIS, SIRS and SEIRS.
     pub endemic_prevalence: Option<f64>,
+    /// The reproduction number in a population at its disease-free balance
+    /// under the vaccination in force at the end of the run, by schedule and
+    /// at birth: `R0 (1 - e v*)`, where `e` is the vaccine efficacy and `v*`
+    /// the vaccinated fraction that the vaccination, its waning and births
+    /// and deaths hold. The infection can invade when it is above 1. `Some`
+    /// for the vaccine models (SIRV, SEIRV, SIRSV, SEIRSV).
+    pub vaccinated_reproduction_number: Option<f64>,
 }
 
 /// Theoretical `R0 = beta / gamma`, or [`SimulationError::MetricOverflow`] if
@@ -212,6 +219,7 @@ where
         )?,
         final_size_fraction: None,
         endemic_prevalence: None,
+        vaccinated_reproduction_number: None,
     })
 }
 

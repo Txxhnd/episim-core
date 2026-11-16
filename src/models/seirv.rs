@@ -30,6 +30,9 @@ pub struct SeirvParameters {
     /// Rate in inverse days at which vaccine protection wanes; finite and
     /// non-negative.
     pub vaccine_waning_per_day: f64,
+    /// Fraction of births that enter `V`, vaccinated at birth, in `[0, 1]`;
+    /// `0.0` for none. It has an effect only with `mu_per_day > 0`.
+    pub birth_vaccination_coverage: f64,
 }
 
 /// Rate parameters of the SEIRSV model: SEIRS with a vaccinated
@@ -57,6 +60,9 @@ pub struct SeirsvParameters {
     /// Rate in inverse days at which vaccine protection wanes; finite and
     /// non-negative.
     pub vaccine_waning_per_day: f64,
+    /// Fraction of births that enter `V`, vaccinated at birth, in `[0, 1]`;
+    /// `0.0` for none. It has an effect only with `mu_per_day > 0`.
+    pub birth_vaccination_coverage: f64,
 }
 
 /// Compartments of the SEIRV and SEIRSV models, in individuals.
@@ -96,6 +102,7 @@ impl SeirvParameters {
             mu: self.mu_per_day,
             efficacy: self.vaccine_efficacy,
             waning: self.vaccine_waning_per_day,
+            birth_coverage: self.birth_vaccination_coverage,
         }
     }
 
@@ -123,6 +130,7 @@ impl SeirsvParameters {
             mu: self.mu_per_day,
             efficacy: self.vaccine_efficacy,
             waning: self.vaccine_waning_per_day,
+            birth_coverage: self.birth_vaccination_coverage,
         }
     }
 
@@ -232,13 +240,18 @@ fn seir_family_derivative(
     let vaccine_waning_flow = rates.waning * vaccinated;
     let vaccination_flow = vaccination_rate * susceptible;
     let mu = rates.mu;
+    // A fraction of births is vaccinated: they enter V instead of S. With no
+    // coverage this is 0.0, and subtracting it changes nothing.
+    let births_to_vaccinated = rates.birth_coverage * mu * population;
     [
         waning_flow + vaccine_waning_flow - infection_flow - vaccination_flow
-            + mu * (population - susceptible),
+            + mu * (population - susceptible)
+            - births_to_vaccinated,
         infections - progression_flow - mu * exposed,
         progression_flow - recovery_flow - mu * infected,
         recovery_flow - waning_flow - mu * recovered,
-        vaccination_flow - vaccinated_infection_flow - vaccine_waning_flow - mu * vaccinated,
+        vaccination_flow - vaccinated_infection_flow - vaccine_waning_flow - mu * vaccinated
+            + births_to_vaccinated,
         infections,
     ]
 }
@@ -316,6 +329,21 @@ macro_rules! seir_family_model {
 
             fn infectious(state: &SeirvState) -> f64 {
                 state.infected
+            }
+
+            fn vaccinates(&self) -> bool {
+                self.birth_vaccination_coverage > 0.0 && self.mu_per_day > 0.0
+            }
+
+            fn vaccination_count_flow(
+                &self,
+                vaccination_rate: f64,
+                population: f64,
+                values: &[f64],
+            ) -> f64 {
+                // Doses at birth count as vaccinations given.
+                vaccination_rate * values[0]
+                    + self.birth_vaccination_coverage * self.mu_per_day * population
             }
 
             fn model_metrics(

@@ -22,6 +22,7 @@ pub(crate) struct VaccineRates {
     pub(crate) mu: f64,
     pub(crate) efficacy: f64,
     pub(crate) waning: f64,
+    pub(crate) birth_coverage: f64,
 }
 
 impl VaccineRates {
@@ -40,7 +41,13 @@ impl VaccineRates {
                 name: "vaccine_efficacy",
             });
         }
-        validation::non_negative_rate("vaccine_waning_per_day", self.waning)
+        validation::non_negative_rate("vaccine_waning_per_day", self.waning)?;
+        if !(0.0..=1.0).contains(&self.birth_coverage) {
+            return Err(SimulationError::InvalidParameter {
+                name: "birth_vaccination_coverage",
+            });
+        }
+        Ok(())
     }
 
     /// The denominator of `R0`, as in SIR and SEIR: an infection ends by
@@ -91,8 +98,61 @@ impl VaccineRates {
     /// infection can invade exactly when the constant term is negative; then
     /// there is one positive root, computed in a form that stays accurate as
     /// the leading coefficient goes to 0. Otherwise the prevalence is 0.
-    /// Needs `omega + mu > 0`.
+    /// Needs `omega + mu > 0`. With vaccination at birth the equilibrium is
+    /// found by [`endemic_by_bisection`](Self::endemic_by_bisection) instead.
     pub(crate) fn endemic_infected_fraction(&self, r0: f64, multiplier: f64, nu: f64) -> f64 {
+        if self.birth_coverage > 0.0 && self.mu > 0.0 {
+            return self.endemic_by_bisection(r0, multiplier, nu);
+        }
+        self.endemic_by_quadratic(r0, multiplier, nu)
+    }
+
+    /// The infected fraction at the endemic equilibrium when a fraction `p`
+    /// of births is vaccinated: `dV = 0` gives
+    /// `v = (p mu + nu s) / D` with `D = L + a beta x`, and `dI = 0` still
+    /// gives `s + a v = 1/R0`, so `s = (1/R0 - a p mu / D) / (1 + a nu / D)`.
+    /// The fraction `x` solves `g(x) = s + v + k x - 1 = 0` (the exposed and
+    /// recovered fractions are those of the quadratic case); `g(0) < 0` is
+    /// the condition for the infection to invade. Bisection to adjacent
+    /// floating-point values, as for the final size; 0 when it cannot invade.
+    pub(crate) fn endemic_by_bisection(&self, r0: f64, multiplier: f64, nu: f64) -> f64 {
+        let (beta, r0) = (self.beta * multiplier, r0 * multiplier);
+        let a = 1.0 - self.efficacy;
+        let loss = self.waning + self.mu;
+        let at_birth = self.birth_coverage * self.mu;
+        let k = 1.0
+            + self.gamma / (self.omega + self.mu)
+            + self
+                .sigma
+                .map_or(0.0, |sigma| (self.gamma + self.mu) / sigma);
+        let g = |x: f64| {
+            let d = loss + a * beta * x;
+            let s = (1.0 / r0 - a * at_birth / d) / (1.0 + a * nu / d);
+            let v = (at_birth + nu * s) / d;
+            s + v + k * x - 1.0
+        };
+        // A start that is not a number cannot invade either.
+        let start = g(0.0);
+        if start.is_nan() || start >= 0.0 {
+            return 0.0;
+        }
+        let (mut low, mut high) = (0.0_f64, 1.0_f64);
+        loop {
+            let middle = low + (high - low) / 2.0;
+            if middle <= low || middle >= high {
+                break;
+            }
+            if g(middle) < 0.0 {
+                low = middle;
+            } else {
+                high = middle;
+            }
+        }
+        high
+    }
+
+    /// The quadratic case, without vaccination at birth.
+    pub(crate) fn endemic_by_quadratic(&self, r0: f64, multiplier: f64, nu: f64) -> f64 {
         let (beta, r0) = (self.beta * multiplier, r0 * multiplier);
         let a = 1.0 - self.efficacy;
         let loss = self.waning + self.mu;
@@ -126,6 +186,18 @@ impl VaccineRates {
     ) {
         let r0 = metrics.basic_reproduction_number;
         metrics.herd_immunity_threshold = Some(herd_immunity_threshold(r0));
+        // At the disease-free balance s + v = 1 and
+        // dV = p mu + nu s - (omega_v + mu) v = 0 give
+        // v* = (p mu + nu) / (omega_v + mu + nu). When nothing moves people
+        // into or out of V, it keeps its initial share.
+        let into_or_out = self.waning + self.mu + final_vaccination_rate;
+        let balance = if into_or_out > 0.0 {
+            (self.birth_coverage * self.mu + final_vaccination_rate) / into_or_out
+        } else {
+            vaccinated / population
+        };
+        metrics.vaccinated_reproduction_number =
+            Some(r0 * final_multiplier * (1.0 - self.efficacy * balance));
         if self.omega + self.mu > 0.0 {
             metrics.endemic_prevalence = Some(if seed > 0.0 {
                 self.endemic_infected_fraction(r0, final_multiplier, final_vaccination_rate)
@@ -166,6 +238,9 @@ pub struct SirvParameters {
     /// Rate in inverse days at which vaccinated people lose their
     /// protection and become susceptible again; finite and non-negative.
     pub vaccine_waning_per_day: f64,
+    /// Fraction of births that enter `V`, vaccinated at birth, in `[0, 1]`;
+    /// `0.0` for none. It has an effect only with `mu_per_day > 0`.
+    pub birth_vaccination_coverage: f64,
 }
 
 /// Rate parameters of the SIRSV model: SIRS with a vaccinated compartment.
@@ -190,6 +265,9 @@ pub struct SirsvParameters {
     /// Rate in inverse days at which vaccine protection wanes; finite and
     /// non-negative.
     pub vaccine_waning_per_day: f64,
+    /// Fraction of births that enter `V`, vaccinated at birth, in `[0, 1]`;
+    /// `0.0` for none. It has an effect only with `mu_per_day > 0`.
+    pub birth_vaccination_coverage: f64,
 }
 
 /// Compartments of the SIRV and SIRSV models, in individuals.
@@ -226,6 +304,7 @@ impl SirvParameters {
             mu: self.mu_per_day,
             efficacy: self.vaccine_efficacy,
             waning: self.vaccine_waning_per_day,
+            birth_coverage: self.birth_vaccination_coverage,
         }
     }
 
@@ -251,6 +330,7 @@ impl SirsvParameters {
             mu: self.mu_per_day,
             efficacy: self.vaccine_efficacy,
             waning: self.vaccine_waning_per_day,
+            birth_coverage: self.birth_vaccination_coverage,
         }
     }
 
@@ -313,6 +393,7 @@ fn sir_family_effective(
 ///     mu_per_day: 0.0,
 ///     vaccine_efficacy: 0.5,
 ///     vaccine_waning_per_day: 0.0,
+///     birth_vaccination_coverage: 0.0,
 /// };
 /// let initial_state = SirvState { susceptible: 990.0, infected: 10.0, recovered: 0.0, vaccinated: 0.0 };
 /// let settings = SimulationSettings::new(160.0, 0.25)?
@@ -394,12 +475,17 @@ fn sir_family_derivative(
     let vaccine_waning_flow = rates.waning * vaccinated;
     let vaccination_flow = vaccination_rate * susceptible;
     let mu = rates.mu;
+    // A fraction of births is vaccinated: they enter V instead of S. With no
+    // coverage this is 0.0, and subtracting it changes nothing.
+    let births_to_vaccinated = rates.birth_coverage * mu * population;
     [
         waning_flow + vaccine_waning_flow - infection_flow - vaccination_flow
-            + mu * (population - susceptible),
+            + mu * (population - susceptible)
+            - births_to_vaccinated,
         infections - recovery_flow - mu * infected,
         recovery_flow - waning_flow - mu * recovered,
-        vaccination_flow - vaccinated_infection_flow - vaccine_waning_flow - mu * vaccinated,
+        vaccination_flow - vaccinated_infection_flow - vaccine_waning_flow - mu * vaccinated
+            + births_to_vaccinated,
         infections,
     ]
 }
@@ -472,6 +558,21 @@ macro_rules! sir_family_model {
                 state.infected
             }
 
+            fn vaccinates(&self) -> bool {
+                self.birth_vaccination_coverage > 0.0 && self.mu_per_day > 0.0
+            }
+
+            fn vaccination_count_flow(
+                &self,
+                vaccination_rate: f64,
+                population: f64,
+                values: &[f64],
+            ) -> f64 {
+                // Doses at birth count as vaccinations given.
+                vaccination_rate * values[0]
+                    + self.birth_vaccination_coverage * self.mu_per_day * population
+            }
+
             fn model_metrics(
                 &self,
                 metrics: &mut EpidemicMetrics,
@@ -496,3 +597,42 @@ macro_rules! sir_family_model {
 
 sir_family_model!(SirvParameters, false);
 sir_family_model!(SirsvParameters, true);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Without vaccination at birth, the bisection finds the quadratic's root.
+    #[test]
+    fn bisection_without_birth_vaccination_finds_the_quadratic_root() {
+        let cases = [
+            (None, 0.6, 0.01, 0.005, 0.0),
+            (None, 0.9, 0.002, 0.01, 0.0),
+            (None, 0.0, 0.05, 0.02, 0.0),
+            (None, 1.0, 0.01, 0.005, 0.0),
+            (Some(0.2), 0.6, 0.01, 0.005, 0.0),
+            (Some(0.2), 0.95, 0.001, 0.002, 0.0),
+            (None, 0.9, 1.0 / 3650.0, 0.0002, 1.0 / (50.0 * 365.0)),
+        ];
+        for (sigma, efficacy, waning, nu, mu) in cases {
+            let rates = VaccineRates {
+                beta: 0.5,
+                sigma,
+                gamma: 0.1,
+                omega: if mu > 0.0 { 0.0 } else { 0.01 },
+                mu,
+                efficacy,
+                waning,
+                birth_coverage: 0.0,
+            };
+            let r0 = rates.beta / rates.removal_rate();
+            let quadratic = rates.endemic_by_quadratic(r0, 1.0, nu);
+            let bisection = rates.endemic_by_bisection(r0, 1.0, nu);
+            assert!(quadratic > 0.0);
+            assert!(
+                (quadratic - bisection).abs() < 1e-14,
+                "{quadratic} against {bisection}"
+            );
+        }
+    }
+}
