@@ -18,8 +18,9 @@ pub(crate) mod sis;
 /// [`simulate`]. Implemented by each model's parameter type.
 ///
 /// The state array holds the compartments followed by the cumulative
-/// infection count and the cumulative vaccination count, so `N` is two more
-/// than the number of compartments.
+/// infection count, so `N` is one more than the number of compartments. Runs
+/// that vaccinate also count the vaccinations; [`Counting`] adds that entry,
+/// so that runs without vaccination do not pay for it.
 /// This trait is private: the public API stays one concrete function per model.
 pub(crate) trait Model<const N: usize> {
     /// The public state type.
@@ -41,8 +42,7 @@ pub(crate) trait Model<const N: usize> {
     /// Fastest rate at which any state of the model can decay when the
     /// transmission rate is `beta`; sets the stability limit.
     fn fastest_rate(&self, beta: f64) -> f64;
-    /// The compartments of `state` followed by cumulative infection and
-    /// vaccination counts of 0.
+    /// The compartments of `state` followed by a cumulative infection count of 0.
     fn to_array(state: &Self::State) -> [f64; N];
     /// The state held in the compartments of `values`.
     fn from_array(values: [f64; N]) -> Self::State;
@@ -96,9 +96,104 @@ fn limiting_rate<const N: usize, M: Model<N>>(model: &M, settings: &SimulationSe
         + 1.25 * settings.largest_vaccination_rate()
 }
 
+/// A model with one more array entry, the cumulative vaccinations, used only
+/// for runs that vaccinate. `W` must be `N + 1`. Every model holds the
+/// susceptibles in its first entry and computes its vaccination flow as
+/// `vaccination_rate * susceptible`; the count integrates the same product.
+/// The model's own entries are computed exactly as without the wrapper.
+struct Counting<'a, const N: usize, M>(&'a M);
+
+impl<const N: usize, const W: usize, M: Model<N>> Model<W> for Counting<'_, N, M> {
+    type State = M::State;
+    const COMPARTMENTS: &'static [&'static str] = M::COMPARTMENTS;
+    const IMMUNE: bool = M::IMMUNE;
+
+    fn validate(&self) -> Result<(), SimulationError> {
+        self.0.validate()
+    }
+
+    fn population(state: &Self::State) -> Result<f64, SimulationError> {
+        M::population(state)
+    }
+
+    fn beta(&self) -> f64 {
+        self.0.beta()
+    }
+
+    fn removal_rate(&self) -> f64 {
+        self.0.removal_rate()
+    }
+
+    fn fastest_rate(&self, beta: f64) -> f64 {
+        self.0.fastest_rate(beta)
+    }
+
+    fn to_array(state: &Self::State) -> [f64; W] {
+        const { assert!(W == N + 1, "one more entry than the model") };
+        let inner = M::to_array(state);
+        std::array::from_fn(|i| if i < N { inner[i] } else { 0.0 })
+    }
+
+    fn from_array(values: [f64; W]) -> Self::State {
+        M::from_array(std::array::from_fn(|i| values[i]))
+    }
+
+    fn derivative(
+        &self,
+        beta: f64,
+        vaccination_rate: f64,
+        population: f64,
+        values: [f64; W],
+    ) -> [f64; W] {
+        let inner = self.0.derivative(
+            beta,
+            vaccination_rate,
+            population,
+            std::array::from_fn(|i| values[i]),
+        );
+        let vaccination_flow = vaccination_rate * values[0];
+        std::array::from_fn(|i| if i < N { inner[i] } else { vaccination_flow })
+    }
+
+    fn infectious(state: &Self::State) -> f64 {
+        M::infectious(state)
+    }
+
+    fn model_metrics(
+        &self,
+        metrics: &mut EpidemicMetrics,
+        initial: &Self::State,
+        population: f64,
+        final_multiplier: f64,
+        final_vaccination_rate: f64,
+    ) {
+        self.0.model_metrics(
+            metrics,
+            initial,
+            population,
+            final_multiplier,
+            final_vaccination_rate,
+        );
+    }
+}
+
+/// Runs `model` with its own array, or, when the run vaccinates, with one
+/// more entry that counts the vaccinations. `W` is `N + 1`.
+pub(crate) fn simulate<const N: usize, const W: usize, M: Model<N>>(
+    model: &M,
+    initial_state: M::State,
+    settings: SimulationSettings,
+) -> Result<SimulationResult<M::State>, SimulationError> {
+    if settings.vaccinates() {
+        run::<W, 2, _>(&Counting::<N, M>(model), initial_state, settings)
+    } else {
+        run::<N, 1, M>(model, initial_state, settings)
+    }
+}
+
 /// Validates the inputs, applies the stability limit, integrates, and
 /// derives the metrics for any model.
-pub(crate) fn simulate<const N: usize, M: Model<N>>(
+fn run<const N: usize, const COUNTS: usize, M: Model<N>>(
     model: &M,
     initial_state: M::State,
     settings: SimulationSettings,
@@ -132,7 +227,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         )
     };
     let output = match stepping {
-        Stepping::Fixed(fixed) => run_simulation(
+        Stepping::Fixed(fixed) => run_simulation::<N, COUNTS, _, _, _>(
             M::to_array(&initial_state),
             population,
             &settings,
@@ -146,7 +241,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
         // forcing depends on time; it is evaluated at each stage's time, and
         // not at all without one, so unforced runs are unchanged. (Fixed-step
         // settings cannot carry a forcing.)
-        Stepping::Adaptive(adaptive) => run_adaptive(
+        Stepping::Adaptive(adaptive) => run_adaptive::<N, COUNTS, _, _, _>(
             M::to_array(&initial_state),
             population,
             &settings,
@@ -195,7 +290,7 @@ pub(crate) fn simulate<const N: usize, M: Model<N>>(
 
 /// Runs [`simulate`] as configured and refined (a fixed step halved, or
 /// adaptive tolerances divided by 32), and compares the two trajectories.
-pub(crate) fn estimate<const N: usize, M: Model<N>>(
+pub(crate) fn estimate<const N: usize, const W: usize, M: Model<N>>(
     model: &M,
     initial_state: M::State,
     settings: SimulationSettings,
@@ -207,8 +302,8 @@ pub(crate) fn estimate<const N: usize, M: Model<N>>(
         // difference between the runs is reported as it is.
         Stepping::Adaptive(_) => 1.0,
     };
-    let run = simulate(model, initial_state, settings)?;
-    let refined_run = simulate(model, initial_state, refined_settings)?;
+    let run = simulate::<N, W, M>(model, initial_state, settings)?;
+    let refined_run = simulate::<N, W, M>(model, initial_state, refined_settings)?;
     // The last array entry is the cumulative infection count, 0 in every
     // converted state; the comparison reads the recorded count separately.
     Ok(estimate_step_error(

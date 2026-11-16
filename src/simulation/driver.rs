@@ -24,14 +24,14 @@ pub(crate) struct SimulationOutput<S> {
 /// and the state. The first entries of the state are the compartments,
 /// named by `compartment_names`. After them come the cumulative infection
 /// count `C`, which the derivative integrates as `dC/dt = beta * S * I / N`,
-/// and, if the array has room for it, the cumulative vaccination count `W`
-/// (0 otherwise). Both are recorded in each [`Observation`] and are not part
-/// of the population.
+/// and, when `COUNTS` is 2, the cumulative vaccination count `W` (0
+/// otherwise). `COUNTS` is the number of these counts, 1 or 2. They are
+/// recorded in each [`Observation`] and are not part of the population.
 ///
 /// `population` is the fixed initial population the caller validated; the
 /// compartments of every accepted state are checked against it, recorded or
 /// not.
-pub(crate) fn run_simulation<const N: usize, S, D, C>(
+pub(crate) fn run_simulation<const N: usize, const COUNTS: usize, S, D, C>(
     initial: [f64; N],
     population: f64,
     settings: &SimulationSettings,
@@ -44,19 +44,21 @@ where
     D: Fn(f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
-    let compartments = compartment_names.len();
-    assert!(
-        N == compartments + 1 || N == compartments + 2,
-        "one name per compartment, then one or two counts"
+    const { assert!(COUNTS == 1 || COUNTS == 2, "one or two counts") };
+    // Written this way, as before the vaccination count existed, the check
+    // keeps the fixed-step loop as fast as it was: `assert_eq!` of
+    // `compartment_names.len()` against `N - COUNTS` made a SIR run about a
+    // tenth slower (measured, plan 033).
+    assert_eq!(
+        compartment_names.len() + COUNTS,
+        N,
+        "one name per compartment"
     );
+    let compartments = N - COUNTS;
     let observe = |time_days, state: [f64; N]| Observation {
         time_days,
         cumulative_infections: state[compartments],
-        cumulative_vaccinations: if N > compartments + 1 {
-            state[compartments + 1]
-        } else {
-            0.0
-        },
+        cumulative_vaccinations: if COUNTS == 2 { state[N - 1] } else { 0.0 },
         state: to_state(state),
     };
     let duration = settings.duration_days();
@@ -232,7 +234,7 @@ mod tests {
         D: Fn([f64; 2]) -> [f64; 2],
     {
         let population = initial.iter().sum();
-        run_simulation(
+        run_simulation::<3, 1, _, _, _>(
             [initial[0], initial[1], 0.0],
             population,
             &settings,
@@ -273,7 +275,7 @@ mod tests {
     fn driver_records_the_accumulator_outside_the_population() {
         // One individual a day moves from a to b while the accumulator grows
         // by five a day: it is recorded, but not counted in the population.
-        let output = run_simulation(
+        let output = run_simulation::<3, 1, _, _, _>(
             [100.0, 0.0, 0.0],
             100.0,
             &settings(10.0, 1.0),
@@ -393,7 +395,7 @@ mod tests {
         );
 
         // The initial state is checked against the supplied population as well.
-        let mismatched = run_simulation(
+        let mismatched = run_simulation::<3, 1, _, _, _>(
             [100.0, 0.0, 0.0],
             200.0,
             &settings(10.0, 1.0),

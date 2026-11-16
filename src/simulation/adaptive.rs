@@ -19,7 +19,7 @@ const LARGEST_FACTOR: f64 = 5.0;
 /// the schedule segment the step lies in: the run stops exactly at every
 /// schedule change, so no step crosses one. As in `run_simulation`, the
 /// compartments come first, followed by the cumulative infection count and,
-/// if there is room, the cumulative vaccination count, recorded in each
+/// when `COUNTS` is 2, the cumulative vaccination count, recorded in each
 /// [`Observation`] and not part of the population.
 ///
 /// No step is longer than `max_step_days`. Error control alone would let the
@@ -31,7 +31,7 @@ const LARGEST_FACTOR: f64 = 5.0;
 /// `population` as in the fixed-step driver. Rejected trial steps are not:
 /// they are discarded.
 #[allow(clippy::too_many_arguments)]
-pub(crate) fn run_adaptive<const N: usize, S, D, C>(
+pub(crate) fn run_adaptive<const N: usize, const COUNTS: usize, S, D, C>(
     initial: [f64; N],
     population: f64,
     settings: &SimulationSettings,
@@ -45,11 +45,17 @@ where
     D: Fn(f64, f64, f64, [f64; N]) -> [f64; N],
     C: Fn([f64; N]) -> S,
 {
-    let compartments = compartment_names.len();
-    assert!(
-        N == compartments + 1 || N == compartments + 2,
-        "one name per compartment, then one or two counts"
+    const { assert!(COUNTS == 1 || COUNTS == 2, "one or two counts") };
+    // Written this way, as before the vaccination count existed, the check
+    // keeps the fixed-step loop as fast as it was: `assert_eq!` of
+    // `compartment_names.len()` against `N - COUNTS` made a SIR run about a
+    // tenth slower (measured, plan 033).
+    assert_eq!(
+        compartment_names.len() + COUNTS,
+        N,
+        "one name per compartment"
     );
+    let compartments = N - COUNTS;
     let duration = settings.duration_days();
     let interval = adaptive.record_interval_days;
     let relative = adaptive.relative_tolerance;
@@ -91,11 +97,7 @@ where
     let observe = |time_days, state: [f64; N]| Observation {
         time_days,
         cumulative_infections: state[compartments],
-        cumulative_vaccinations: if N > compartments + 1 {
-            state[compartments + 1]
-        } else {
-            0.0
-        },
+        cumulative_vaccinations: if COUNTS == 2 { state[N - 1] } else { 0.0 },
         state: to_state(state),
     };
     // Size of an acceptable error in each entry between two states.
@@ -278,7 +280,7 @@ mod tests {
     where
         D: Fn(f64, f64, [f64; 2]) -> [f64; 2],
     {
-        run_adaptive(
+        run_adaptive::<3, 1, _, _, _>(
             [initial[0], initial[1], 0.0],
             initial.iter().sum(),
             settings,

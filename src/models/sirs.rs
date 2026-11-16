@@ -126,7 +126,7 @@ pub fn simulate_sirs(
     initial_state: SirState,
     settings: SimulationSettings,
 ) -> Result<SimulationResult<SirState>, SimulationError> {
-    simulate(&parameters, initial_state, settings)
+    simulate::<4, 5, _>(&parameters, initial_state, settings)
 }
 
 /// Estimates the error that the timestep introduces into [`simulate_sirs`]
@@ -150,10 +150,10 @@ pub fn estimate_sirs_step_error(
     initial_state: SirState,
     settings: SimulationSettings,
 ) -> Result<StepErrorEstimate, SimulationError> {
-    estimate(&parameters, initial_state, settings)
+    estimate::<4, 5, _>(&parameters, initial_state, settings)
 }
 
-impl Model<5> for SirsParameters {
+impl Model<4> for SirsParameters {
     type State = SirState;
     const COMPARTMENTS: &'static [&'static str] = &["susceptible", "infected", "recovered"];
 
@@ -182,11 +182,11 @@ impl Model<5> for SirsParameters {
         beta_per_day + self.gamma_per_day + self.omega_per_day + 2.0 * self.mu_per_day
     }
 
-    fn to_array(state: &SirState) -> [f64; 5] {
-        [state.susceptible, state.infected, state.recovered, 0.0, 0.0]
+    fn to_array(state: &SirState) -> [f64; 4] {
+        [state.susceptible, state.infected, state.recovered, 0.0]
     }
 
-    fn from_array([susceptible, infected, recovered, _, _]: [f64; 5]) -> SirState {
+    fn from_array([susceptible, infected, recovered, _]: [f64; 4]) -> SirState {
         SirState {
             susceptible,
             infected,
@@ -199,8 +199,8 @@ impl Model<5> for SirsParameters {
         beta_per_day: f64,
         vaccination_rate: f64,
         population: f64,
-        [susceptible, infected, recovered, _, _]: [f64; 5],
-    ) -> [f64; 5] {
+        [susceptible, infected, recovered, _]: [f64; 4],
+    ) -> [f64; 4] {
         // Dividing first avoids multiplying two large population values.
         let infection_flow = beta_per_day * (susceptible / population) * infected;
         let recovery_flow = self.gamma_per_day * infected;
@@ -217,7 +217,6 @@ impl Model<5> for SirsParameters {
             infection_flow - recovery_flow - mu * infected,
             recovery_flow + vaccination_flow - waning_flow - mu * recovered,
             infection_flow,
-            vaccination_flow,
         ]
     }
 
