@@ -556,6 +556,33 @@ every such trajectory is chaotic. In practice:
   from it, where a real population would have lost the infection. The
   library does not model this fade-out.
 
+## Reproducibility across platforms
+
+Results are deterministic for identical inputs on one platform: the same
+build, run twice, gives the same bits.
+
+Across platforms the evidence is narrower. In the tests of the bindings
+spike (`design/031-bindings.md`; x86_64 macOS natively against WebAssembly
+in Node 22):
+
+- fixed-step SIR and SEIR runs of 160 days at a quarter-day step were
+  identical bit for bit (3,205 and 3,846 values);
+- the adaptive SIR run at the default tolerances differed in 460 of 805
+  values, by at most 5.8e-15 relative. The step controller's `powf` (and
+  `exp` and `exp_m1`, which the final size uses) round differently in the
+  last bit in different maths libraries: on 100,000 inputs they differed on
+  7% to 11% of them, by 1 unit in the last place. A step size one ulp
+  different moves everything after it;
+- the SIR final size differed in 298 of 10,000 tested cases, by up to 7
+  units in the last place.
+
+These are measurements of the cases tested, not a guarantee for other runs
+or other platforms. Linux and Windows were not compared, and their maths
+libraries differ from macOS's as well. Long or sensitive trajectories, such
+as strongly forced seasonal runs, can amplify last-bit differences into
+visible ones; compare such runs at the pattern level (see "Seasonal
+forcing", "Sensitive regimes").
+
 ## Estimating the step error
 
 Halving the step divides RK4's error by about 16. The difference between a

@@ -80,6 +80,14 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   vaccine models are new in this release, so the field is not a break.
 - Stability evidence for the vaccine models: two more ignored tests.
   EVIDENCE-034
+- `bindings/wasm/`: a working WebAssembly integration example (not
+  published, not part of the crate's package) that wraps `simulate_sir` for
+  JavaScript, with an options object in, typed arrays out and errors with
+  stable codes; CI builds it and runs its Node test.
+- `docs/numerical_methods.md` states what is reproducible across
+  platforms: fixed-step runs matched natively and in WebAssembly in the
+  cases tested; adaptive runs differed by about 1e-14 relative. Neither is
+  a guarantee for other platforms or runs.
 - Vaccinations are counted: `Observation::cumulative_vaccinations` (doses
   given since day zero) and `EpidemicMetrics::cumulative_vaccinations` (the
   total by the end). They count administrations, not people. Only runs that

@@ -24,6 +24,24 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
 
+  wasm-example:
+    name: WebAssembly integration example (bindings/wasm)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The command-line tool must match the wasm-bindgen version in
+      # bindings/wasm/Cargo.lock.
+      - run: cargo install wasm-bindgen-cli --version 0.2.130 --locked
+      - run: cargo build --release --target wasm32-unknown-unknown --manifest-path bindings/wasm/Cargo.toml
+      - run: wasm-bindgen bindings/wasm/target/wasm32-unknown-unknown/release/episim_wasm.wasm --target nodejs --out-dir bindings/wasm/pkg
+      - run: node bindings/wasm/test.mjs
+
   msrv:
     name: Tests on the minimum supported Rust version
     runs-on: ubuntu-latest

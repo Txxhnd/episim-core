@@ -459,6 +459,16 @@ assert_eq!(settings.record_every(), Some(100));
 Every step is still integrated and checked. A run is limited to 1,000,000
 steps unless you raise the limit with `SimulationSettings::with_max_steps`.
 
+## Using it from JavaScript
+
+`bindings/wasm/` is a small, working example of calling the library from
+WebAssembly with `wasm-bindgen`: one function, an options object in,
+typed arrays out, and errors with stable codes. It is not a published
+package; see its
+[README](https://github.com/Txxhnd/episim-core/blob/master/bindings/wasm/README.md)
+and "Reproducibility across platforms" in
+[Numerical methods](https://github.com/Txxhnd/episim-core/blob/master/docs/numerical_methods.md).
+
 ## Documentation
 
 - [Mathematical models](https://github.com/Txxhnd/episim-core/blob/master/docs/mathematical_models.md): equations, units,
