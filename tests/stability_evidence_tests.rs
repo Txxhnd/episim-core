@@ -1986,7 +1986,9 @@ enum VaccineTable {
 /// this order, an efficacy in `[0, 1)`, a vaccine waning rate (0 for half
 /// the draws, else in `[0, 2.1)`) and an initial vaccinated share in
 /// `[0, 0.2)`, which joins the initial-state weights. With births, `mu`
-/// comes from `draw_mu` with generator 17. With seasonal forcing, from
+/// comes from `draw_mu` with generator 17, and for half the draws a
+/// vaccination-at-birth coverage in `[0, 1)` from generator 37 (0 for the
+/// rest). With seasonal forcing, from
 /// generator 19 as in `gather_forced`. SIRV, SEIRV and SIRSV use these
 /// `configurations` draws; SEIRSV sums the most rates, so few of them are
 /// accepted at a one-day step, and it gets `seirsv_configurations` draws of
@@ -2014,6 +2016,7 @@ fn gather_vaccine_models(
         let mut vaccine_generator = Generator(seeds[3]);
         let mut mu_generator = Generator(17);
         let mut forcing_generator = Generator(19);
+        let mut coverage_generator = Generator(37);
         for _ in 0..draws {
             let draw = draw_vaccinated(
                 &mut generator,
@@ -2032,6 +2035,13 @@ fn gather_vaccine_models(
             } else {
                 0.0
             };
+            // With births, half the draws vaccinate a fraction of them (plan 035).
+            let coverage =
+                if table == VaccineTable::FixedWithBirths && coverage_generator.unit() >= 0.5 {
+                    coverage_generator.unit()
+                } else {
+                    0.0
+                };
             let forcing = (table == VaccineTable::AdaptiveForced).then(|| {
                 let amplitude = forcing_generator.unit();
                 let period_days = 2.0 + forcing_generator.unit() * 398.0;
@@ -2099,6 +2109,7 @@ fn gather_vaccine_models(
                             mu_per_day: mu,
                             vaccine_efficacy: efficacy,
                             vaccine_waning_per_day: waning,
+                            birth_vaccination_coverage: coverage,
                         },
                         sirv0,
                         sirv_entries
@@ -2112,6 +2123,7 @@ fn gather_vaccine_models(
                             mu_per_day: mu,
                             vaccine_efficacy: efficacy,
                             vaccine_waning_per_day: waning,
+                            birth_vaccination_coverage: coverage,
                         },
                         seirv0,
                         seirv_entries
@@ -2125,6 +2137,7 @@ fn gather_vaccine_models(
                             mu_per_day: mu,
                             vaccine_efficacy: efficacy,
                             vaccine_waning_per_day: waning,
+                            birth_vaccination_coverage: coverage,
                         },
                         sirv0,
                         sirv_entries
@@ -2139,6 +2152,7 @@ fn gather_vaccine_models(
                             mu_per_day: mu,
                             vaccine_efficacy: efficacy,
                             vaccine_waning_per_day: waning,
+                            birth_vaccination_coverage: coverage,
                         },
                         seirv0,
                         seirv_entries

@@ -14,10 +14,12 @@
 //! the case name.
 
 use episim_core::{
-    EpidemicMetrics, Observation, SeirParameters, SeirState, SeirsParameters, SimulationError,
-    SimulationResult, SimulationSettings, SirParameters, SirState, SirsParameters, SisParameters,
-    SisState, TransmissionSchedule, VaccinationSchedule, simulate_seir, simulate_seirs,
-    simulate_sir, simulate_sirs, simulate_sis,
+    EpidemicMetrics, Observation, SeirParameters, SeirState, SeirsParameters, SeirsvParameters,
+    SeirvParameters, SeirvState, SimulationError, SimulationResult, SimulationSettings,
+    SirParameters, SirState, SirsParameters, SirsvParameters, SirvParameters, SirvState,
+    SisParameters, SisState, TransmissionSchedule, VaccinationSchedule, simulate_seir,
+    simulate_seirs, simulate_seirsv, simulate_seirv, simulate_sir, simulate_sirs, simulate_sirsv,
+    simulate_sirv, simulate_sis,
 };
 
 fn bits(value: f64) -> String {
@@ -96,6 +98,20 @@ fn sir_entries(s: &SirState) -> Vec<f64> {
 
 fn seir_entries(s: &SeirState) -> Vec<f64> {
     vec![s.susceptible, s.exposed, s.infected, s.recovered]
+}
+
+fn sirv_entries(s: &SirvState) -> Vec<f64> {
+    vec![s.susceptible, s.infected, s.recovered, s.vaccinated]
+}
+
+fn seirv_entries(s: &SeirvState) -> Vec<f64> {
+    vec![
+        s.susceptible,
+        s.exposed,
+        s.infected,
+        s.recovered,
+        s.vaccinated,
+    ]
 }
 
 fn sis_entries(s: &SisState) -> Vec<f64> {
@@ -222,5 +238,106 @@ fn print_snapshot() {
                 sis_entries,
             );
         }
+    }
+    // The vaccine models, with births and a vaccination schedule.
+    let campaign = VaccinationSchedule::new(&[(10.5, 0.02)]).unwrap();
+    let vaccine_settings = [
+        (
+            "fixed",
+            SimulationSettings::new(160.0, 0.25)
+                .unwrap()
+                .with_vaccination_schedule(VaccinationSchedule::new(&[(10.0, 0.02)]).unwrap())
+                .unwrap(),
+        ),
+        (
+            "adaptive",
+            SimulationSettings::adaptive(160.0, 1.0)
+                .unwrap()
+                .with_vaccination_schedule(campaign)
+                .unwrap(),
+        ),
+    ];
+    let sirv0 = SirvState {
+        susceptible: 990.0,
+        infected: 10.0,
+        recovered: 0.0,
+        vaccinated: 0.0,
+    };
+    let seirv0 = SeirvState {
+        susceptible: 980.0,
+        exposed: 10.0,
+        infected: 10.0,
+        recovered: 0.0,
+        vaccinated: 0.0,
+    };
+    for (name, settings) in vaccine_settings {
+        print(
+            &format!("sirv-{name}"),
+            simulate_sirv(
+                SirvParameters {
+                    beta_per_day: 0.3,
+                    gamma_per_day: 0.1,
+                    mu_per_day: 0.001,
+                    vaccine_efficacy: 0.8,
+                    vaccine_waning_per_day: 0.01,
+                    birth_vaccination_coverage: 0.0,
+                },
+                sirv0,
+                settings.clone(),
+            ),
+            sirv_entries,
+        );
+        print(
+            &format!("sirsv-{name}"),
+            simulate_sirsv(
+                SirsvParameters {
+                    beta_per_day: 0.5,
+                    gamma_per_day: 0.1,
+                    omega_per_day: 0.01,
+                    mu_per_day: 0.001,
+                    vaccine_efficacy: 0.8,
+                    vaccine_waning_per_day: 0.01,
+                    birth_vaccination_coverage: 0.0,
+                },
+                sirv0,
+                settings.clone(),
+            ),
+            sirv_entries,
+        );
+        print(
+            &format!("seirv-{name}"),
+            simulate_seirv(
+                SeirvParameters {
+                    beta_per_day: 0.5,
+                    sigma_per_day: 0.2,
+                    gamma_per_day: 0.1,
+                    mu_per_day: 0.001,
+                    vaccine_efficacy: 0.8,
+                    vaccine_waning_per_day: 0.01,
+                    birth_vaccination_coverage: 0.0,
+                },
+                seirv0,
+                settings.clone(),
+            ),
+            seirv_entries,
+        );
+        print(
+            &format!("seirsv-{name}"),
+            simulate_seirsv(
+                SeirsvParameters {
+                    beta_per_day: 0.5,
+                    sigma_per_day: 0.2,
+                    gamma_per_day: 0.1,
+                    omega_per_day: 0.01,
+                    mu_per_day: 0.001,
+                    vaccine_efficacy: 0.8,
+                    vaccine_waning_per_day: 0.01,
+                    birth_vaccination_coverage: 0.0,
+                },
+                seirv0,
+                settings.clone(),
+            ),
+            seirv_entries,
+        );
     }
 }

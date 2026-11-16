@@ -119,6 +119,7 @@ fn full_efficacy_reproduces_the_existing_vaccination() {
                 mu_per_day: mu,
                 vaccine_efficacy: 1.0,
                 vaccine_waning_per_day: 0.0,
+                birth_vaccination_coverage: 0.0,
             };
             let sir = SirParameters {
                 beta_per_day: 0.3,
@@ -140,6 +141,7 @@ fn full_efficacy_reproduces_the_existing_vaccination() {
                 mu_per_day: mu,
                 vaccine_efficacy: 1.0,
                 vaccine_waning_per_day: 0.01,
+                birth_vaccination_coverage: 0.0,
             };
             let sirs = SirsParameters {
                 beta_per_day: 0.3,
@@ -162,6 +164,7 @@ fn full_efficacy_reproduces_the_existing_vaccination() {
                 mu_per_day: mu,
                 vaccine_efficacy: 1.0,
                 vaccine_waning_per_day: 0.0,
+                birth_vaccination_coverage: 0.0,
             };
             let seir = SeirParameters {
                 beta_per_day: 0.5,
@@ -185,6 +188,7 @@ fn full_efficacy_reproduces_the_existing_vaccination() {
                 mu_per_day: mu,
                 vaccine_efficacy: 1.0,
                 vaccine_waning_per_day: 0.01,
+                birth_vaccination_coverage: 0.0,
             };
             let seirs = SeirsParameters {
                 beta_per_day: 0.5,
@@ -216,6 +220,7 @@ fn zero_efficacy_changes_nothing_but_the_labels() {
             mu_per_day: 0.0,
             vaccine_efficacy: 0.0,
             vaccine_waning_per_day: waning,
+            birth_vaccination_coverage: 0.0,
         };
         let vaccinated = simulate_sirv(
             sirv,
@@ -286,6 +291,7 @@ fn endemic_prevalence_matches_a_long_run() {
                 mu_per_day: 0.0,
                 vaccine_efficacy: efficacy,
                 vaccine_waning_per_day: waning,
+                birth_vaccination_coverage: 0.0,
             },
             SIRV0,
             long(nu),
@@ -304,6 +310,7 @@ fn endemic_prevalence_matches_a_long_run() {
                 mu_per_day: 0.0,
                 vaccine_efficacy: efficacy,
                 vaccine_waning_per_day: waning,
+                birth_vaccination_coverage: 0.0,
             },
             SEIRV0,
             long(nu),
@@ -331,6 +338,7 @@ fn endemic_prevalence_matches_a_long_run() {
             mu_per_day: mu,
             vaccine_efficacy: 0.9,
             vaccine_waning_per_day: 1.0 / 3650.0,
+            birth_vaccination_coverage: 0.0,
         },
         SIRV0,
         long(0.0002),
@@ -346,6 +354,7 @@ fn endemic_prevalence_matches_a_long_run() {
             mu_per_day: mu,
             vaccine_efficacy: 0.9,
             vaccine_waning_per_day: 1.0 / 3650.0,
+            birth_vaccination_coverage: 0.0,
         },
         SEIRV0,
         long(0.0002),
@@ -370,6 +379,7 @@ fn endemic_prevalence_matches_a_long_run() {
             mu_per_day: 0.0,
             vaccine_efficacy: 1.0,
             vaccine_waning_per_day: 0.01,
+            birth_vaccination_coverage: 0.0,
         },
         SIRV0,
         settings(),
@@ -403,6 +413,7 @@ fn effective_reproduction_number_counts_the_vaccinated_at_their_susceptibility()
         mu_per_day: 0.0,
         vaccine_efficacy: 0.8,
         vaccine_waning_per_day: 0.0,
+        birth_vaccination_coverage: 0.0,
     };
     let state = SirvState {
         susceptible: 200.0,
@@ -445,6 +456,7 @@ fn vaccine_models_reject_invalid_inputs() {
         mu_per_day: 0.0,
         vaccine_efficacy: 0.8,
         vaccine_waning_per_day: 0.0,
+        birth_vaccination_coverage: 0.0,
     };
     let settings = SimulationSettings::new(10.0, 0.25).unwrap();
     for efficacy in [-0.1, 1.1, f64::NAN] {
@@ -466,6 +478,7 @@ fn vaccine_models_reject_invalid_inputs() {
         simulate_sirv(
             SirvParameters {
                 vaccine_waning_per_day: -0.1,
+                birth_vaccination_coverage: 0.0,
                 ..valid
             },
             SIRV0,
@@ -498,6 +511,7 @@ fn vaccine_models_reject_invalid_inputs() {
                 mu_per_day: 0.0,
                 vaccine_efficacy: 0.8,
                 vaccine_waning_per_day: 0.0,
+                birth_vaccination_coverage: 0.0,
             },
             SEIRV0,
             settings
@@ -516,6 +530,7 @@ fn final_size_is_reported_only_when_the_vaccine_plays_no_part() {
         mu_per_day: 0.0,
         vaccine_efficacy: 0.8,
         vaccine_waning_per_day: 0.0,
+        birth_vaccination_coverage: 0.0,
     };
     let settings = SimulationSettings::new(160.0, 0.25).unwrap();
     let ours = simulate_sirv(parameters, SIRV0, settings.clone())
@@ -548,4 +563,144 @@ fn final_size_is_reported_only_when_the_vaccine_plays_no_part() {
             .final_size_fraction,
         None
     );
+}
+
+const MU: f64 = 1.0 / (50.0 * 365.0);
+
+fn sirv_at_birth(coverage: f64, efficacy: f64, waning: f64) -> SirvParameters {
+    SirvParameters {
+        beta_per_day: 0.5,
+        gamma_per_day: 0.1,
+        mu_per_day: MU,
+        vaccine_efficacy: efficacy,
+        vaccine_waning_per_day: waning,
+        birth_vaccination_coverage: coverage,
+    }
+}
+
+fn very_long() -> SimulationSettings {
+    SimulationSettings::adaptive(400_000.0, 1000.0)
+        .unwrap()
+        .with_tolerances(1e-10, 1e-15)
+        .unwrap()
+}
+
+/// With a fraction of births vaccinated, the endemic prevalence (found by
+/// bisection) is where a long run settles.
+#[test]
+fn birth_vaccination_endemic_prevalence_matches_a_long_run() {
+    for coverage in [0.3, 0.7] {
+        for waning in [0.0, 1.0 / 3650.0] {
+            let run =
+                simulate_sirv(sirv_at_birth(coverage, 0.9, waning), SIRV0, very_long()).unwrap();
+            let metric = run.metrics.endemic_prevalence.unwrap();
+            let last = run.trajectory.last().unwrap().state.infected / 1000.0;
+            assert!(
+                (metric - last).abs() < 1e-8,
+                "SIRV p {coverage} waning {waning}: {metric} against {last}"
+            );
+            let seirv = SeirvParameters {
+                beta_per_day: 0.5,
+                sigma_per_day: 0.2,
+                gamma_per_day: 0.1,
+                mu_per_day: MU,
+                vaccine_efficacy: 0.9,
+                vaccine_waning_per_day: waning,
+                birth_vaccination_coverage: coverage,
+            };
+            let run = simulate_seirv(seirv, SEIRV0, very_long()).unwrap();
+            let metric = run.metrics.endemic_prevalence.unwrap();
+            let last = run.trajectory.last().unwrap().state.infected / 1000.0;
+            assert!(
+                (metric - last).abs() < 1e-8,
+                "SEIRV p {coverage} waning {waning}: {metric} against {last}"
+            );
+        }
+    }
+}
+
+/// Without waning and without a campaign, the infection cannot invade when
+/// coverage times efficacy exceeds 1 - 1/R0; with waning that threshold
+/// overstates protection, and the vaccinated reproduction number shows it.
+#[test]
+fn birth_vaccination_eliminates_or_not() {
+    let settings = || SimulationSettings::adaptive(20.0 * 365.0, 1.0).unwrap();
+    let start = |parameters: SirvParameters| {
+        let v = parameters.birth_vaccination_coverage;
+        SirvState {
+            susceptible: 1000.0 * (1.0 - v) - 10.0,
+            infected: 10.0,
+            recovered: 0.0,
+            vaccinated: 1000.0 * v,
+        }
+    };
+    // R0 = 0.5 / (0.1 + mu), about 5.
+    let high = sirv_at_birth(0.95, 0.9, 0.0);
+    let run = simulate_sirv(high, start(high), settings()).unwrap();
+    let r = run.metrics.vaccinated_reproduction_number.unwrap();
+    assert!(r < 1.0, "{r}");
+    assert!(run.trajectory.last().unwrap().state.infected < 10.0);
+    let low = sirv_at_birth(0.5, 0.9, 0.0);
+    let r = simulate_sirv(low, start(low), settings())
+        .unwrap()
+        .metrics
+        .vaccinated_reproduction_number
+        .unwrap();
+    assert!(r > 1.0, "{r}");
+    let waning = sirv_at_birth(0.95, 0.9, 1.0 / 365.0);
+    let run = simulate_sirv(waning, start(waning), settings()).unwrap();
+    let r0 = run.metrics.basic_reproduction_number;
+    let r = run.metrics.vaccinated_reproduction_number.unwrap();
+    assert!(
+        r > r0 * (1.0 - 0.9 * 0.95),
+        "{r} against {}",
+        r0 * (1.0 - 0.9 * 0.95)
+    );
+}
+
+#[test]
+fn birth_vaccination_coverage_is_validated() {
+    for coverage in [-0.1, 1.1, f64::NAN] {
+        assert_eq!(
+            simulate_sirv(
+                sirv_at_birth(coverage, 0.9, 0.0),
+                SIRV0,
+                SimulationSettings::new(10.0, 0.25).unwrap()
+            ),
+            Err(SimulationError::InvalidParameter {
+                name: "birth_vaccination_coverage"
+            })
+        );
+    }
+}
+
+/// Doses at birth count as vaccinations, even without a schedule.
+#[test]
+fn doses_at_birth_are_counted() {
+    let parameters = SirvParameters {
+        beta_per_day: 0.0,
+        gamma_per_day: 0.1,
+        mu_per_day: 0.01,
+        vaccine_efficacy: 0.9,
+        vaccine_waning_per_day: 0.0,
+        birth_vaccination_coverage: 0.5,
+    };
+    let state = SirvState {
+        susceptible: 1000.0,
+        infected: 0.0,
+        recovered: 0.0,
+        vaccinated: 0.0,
+    };
+    for settings in [
+        SimulationSettings::new(100.0, 0.25).unwrap(),
+        SimulationSettings::adaptive(100.0, 1.0).unwrap(),
+    ] {
+        let run = simulate_sirv(parameters, state, settings).unwrap();
+        let expected = 0.5 * 0.01 * 1000.0 * 100.0;
+        let counted = run.metrics.cumulative_vaccinations;
+        assert!(
+            ((counted - expected) / expected).abs() < 1e-9,
+            "{counted} against {expected}"
+        );
+    }
 }
