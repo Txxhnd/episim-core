@@ -1,0 +1,23 @@
+# A small WebAssembly integration example for episim-core: one function,
+# `simulateSir`, for JavaScript. It is an example, not a published package.
+# A separate package with a path dependency; the root is not a workspace.
+[package]
+name = "episim-wasm"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+episim-core = { path = "../.." }
+wasm-bindgen = "0.2"
+js-sys = "0.3"
+
+[profile.release]
+# Smaller and faster than opt-level "z" for this crate (measured in the
+# bindings spike, design/031-bindings.md).
+opt-level = 3
+lto = true
+codegen-units = 1
