@@ -122,6 +122,11 @@ Version 0.4 also adds `SeasonalForcing`, attached with the fallible
 `SimulationSettings::with_seasonal_forcing`, which accepts adaptive settings
 only, and the error variant `SeasonalForcingNeedsAdaptiveStep`. Nothing
 existing changes.
+Version 0.4 also makes `Observation` `#[non_exhaustive]` and gives it the
+field `cumulative_vaccinations`; `EpidemicMetrics` gains
+`cumulative_vaccinations` too. Code that read observations is unaffected;
+code that built them with a struct literal (in its own tests, for example)
+must compare their fields one by one instead.
 `SimulationError` is marked `#[non_exhaustive]`: it may gain variants, so
 the compiler requires a wildcard arm when you match on it.
 `EpidemicMetrics` is `#[non_exhaustive]` too: it may gain fields, so code

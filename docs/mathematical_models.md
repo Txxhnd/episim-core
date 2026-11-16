@@ -259,6 +259,13 @@ compartment; a vaccination schedule that vaccinates during the run returns
 be a whole number of steps; unlike a transmission schedule it may start on
 day 0.
 
+Runs that vaccinate also count the vaccinations given,
+`dW/dt = nu(t) * S`, integrated with the compartments: every `Observation`
+has `cumulative_vaccinations`, `W(t)`, and the metrics report the total by
+the end. `W` counts administrations, doses given; here every dose moves one
+susceptible person, but a model in which people could be vaccinated twice
+would count both doses. Without vaccination `W` is 0.
+
 The metrics follow these rules under vaccination:
 
 | Metric | Under vaccination |

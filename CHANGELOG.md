@@ -37,9 +37,18 @@ project uses [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
   difference from a run at rtol 1e-12 is 6.4e-5 N (SIS).
 - `tests/snapshot_tests.rs`: an ignored test that prints a fixed set of runs
   as bit patterns, to prove that a change leaves results unchanged.
+- Vaccinations are counted: `Observation::cumulative_vaccinations` (doses
+  given since day zero) and `EpidemicMetrics::cumulative_vaccinations` (the
+  total by the end). They count administrations, not people. Only runs that
+  vaccinate integrate the count; other runs are unchanged, bit for bit.
 
 ### Changed
 
+- **Breaking:** `Observation` is `#[non_exhaustive]`, so it can no longer be
+  built with a struct literal outside the crate; compare its fields instead.
+  This also lets later counts be added without breaking anyone.
+- The step-error estimate of a vaccinating run also compares the
+  cumulative vaccinations of the two runs.
 - **Breaking:** `SirParameters`, `SeirParameters`, `SirsParameters` and
   `SeirsParameters` have a new field, `mu_per_day`. Code that builds them
   must set it; `0.0` gives the results of 0.3.0.
